@@ -1,5 +1,5 @@
-import 'package:flutter/material.dart' as flutter_material;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' as flutter_material;
 import 'package:material_ui/material_ui.dart' as m_ui;
 import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/theme.dart';

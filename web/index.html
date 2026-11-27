@@ -20,10 +20,6 @@
   <meta charset="UTF-8">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
   <meta name="description" content="Seapruma">
-  <!-- Disable browser caching of entrypoint for transparent updates -->
-  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-  <meta http-equiv="Pragma" content="no-cache">
-  <meta http-equiv="Expires" content="0">
 
   <!-- iOS meta tags & icons -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -58,110 +54,7 @@
   </style>
 
   <script>
-    (function () {
-      var buildTimestamp = new Date().getTime();
-
-      // 1. Interceptador de buildConfig: Anexa query string ?v=TIMESTAMP a todos os caminhos do WASM, JS e CanvasKit
-      // Isso impede que o navegador sirva skwasm.js ou main.dart.mjs do Memory Cache (cache da memória)
-      window._flutter = window._flutter || {};
-      var originalBuildConfig = window._flutter.buildConfig;
-      Object.defineProperty(window._flutter, 'buildConfig', {
-        get: function () {
-          return originalBuildConfig;
-        },
-        set: function (config) {
-          if (config && config.builds) {
-            config.builds.forEach(function (b) {
-              if (b.mainWasmPath && b.mainWasmPath.indexOf('?v=') === -1) {
-                b.mainWasmPath += '?v=' + buildTimestamp;
-              }
-              if (b.jsSupportRuntimePath && b.jsSupportRuntimePath.indexOf('?v=') === -1) {
-                b.jsSupportRuntimePath += '?v=' + buildTimestamp;
-              }
-              if (b.mainJsPath && b.mainJsPath.indexOf('?v=') === -1) {
-                b.mainJsPath += '?v=' + buildTimestamp;
-              }
-            });
-          }
-          originalBuildConfig = config;
-        },
-        configurable: true,
-        enumerable: true
-      });
-
-      // 2. Interceptador seguro de window.fetch: Força revalidação HTTP (cache: 'no-cache') e resolve 404 de Manifests
-      var originalFetch = window.fetch;
-      if (originalFetch) {
-        window.fetch = function (resource, init) {
-          var urlStr = '';
-          if (typeof resource === 'string') {
-            urlStr = resource;
-          } else if (resource && typeof resource === 'object') {
-            urlStr = resource.url || resource.href || '';
-          }
-
-          var isManifest = urlStr && (urlStr.indexOf('FontManifest') !== -1 || urlStr.indexOf('AssetManifest') !== -1);
-          var isStaticAsset = urlStr && (
-            urlStr.indexOf('main.dart') !== -1 ||
-            urlStr.indexOf('skwasm') !== -1 ||
-            urlStr.indexOf('canvaskit') !== -1 ||
-            urlStr.indexOf('version.json') !== -1 ||
-            urlStr.indexOf('flutter_bootstrap') !== -1 ||
-            urlStr.endsWith('.wasm') ||
-            urlStr.endsWith('.mjs')
-          );
-
-          if (isManifest) {
-            var manifestFile = urlStr.split('/').pop().split('?')[0];
-            var baseUri = document.baseURI || (window.location.origin + '/');
-            if (!baseUri.endsWith('/')) {
-              baseUri += '/';
-            }
-            var primaryUrl = baseUri + 'assets/' + manifestFile;
-            var secondaryUrl = baseUri + manifestFile;
-
-            var fetchOptions = Object.assign({}, init || {}, { cache: 'no-cache' });
-
-            return originalFetch.call(this, primaryUrl, fetchOptions).then(function (response) {
-              if (response.ok) return response;
-              return originalFetch.call(this, secondaryUrl, fetchOptions).then(function (resp2) {
-                if (resp2.ok) return resp2;
-                var fallbackBody = manifestFile.indexOf('FontManifest') !== -1 ? '[]' : '{}';
-                return new Response(fallbackBody, {
-                  status: 200,
-                  headers: { 'Content-Type': 'application/json' }
-                });
-              });
-            }).catch(function () {
-              return originalFetch.call(this, secondaryUrl, fetchOptions).catch(function () {
-                var fallbackBody = manifestFile.indexOf('FontManifest') !== -1 ? '[]' : '{}';
-                return new Response(fallbackBody, {
-                  status: 200,
-                  headers: { 'Content-Type': 'application/json' }
-                });
-              });
-            });
-          }
-
-          if (isStaticAsset) {
-            if (typeof resource === 'string') {
-              init = init || {};
-              init.cache = 'no-cache';
-            } else if (resource && typeof resource === 'object' && resource.url) {
-              try {
-                resource = new Request(resource, { cache: 'no-cache' });
-              } catch (e) {
-                init = init || {};
-                init.cache = 'no-cache';
-              }
-            }
-          }
-          return originalFetch.call(this, resource, init);
-        };
-      }
-    })();
-
-    // 3. Limpeza proativa de Service Workers e Caches do navegador ao inicializar
+    // 1. Limpeza proativa de Service Workers e Caches legados ao inicializar
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.getRegistrations().then(function (registrations) {
         for (let registration of registrations) {
@@ -309,14 +202,7 @@
 </head>
 
 <body>
-  <script>
-    (function () {
-      var script = document.createElement('script');
-      script.src = 'flutter_bootstrap.js?v=' + new Date().getTime();
-      script.async = true;
-      document.body.appendChild(script);
-    })();
-  </script>
+  <script src="flutter_bootstrap.js" async></script>
 </body>
 
 </html>

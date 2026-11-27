@@ -50,10 +50,12 @@ O módulo financeiro permite controlar contas, categorias, lançamentos individu
 - Consultas locais (`getTransacoes`, `watchTransacoes`) no Drift SQLite filtram estritamente por contas pertencentes ao usuário autenticado (`t.contaId.isIn(userContaIds) | t.contaDestinoId.isIn(userContaIds)`), impedindo vazamento de dados locais entre contas não autorizadas.
 - Eventos de Realtime WebSockets (`handleRealtimeEvent`) descartam automaticamente inserções/atualizações de transações cujas contas não pertençam ao usuário ativo.
 
-#### Divisão por Pesos entre Contatos (`DivisaoTransacaoModel`)
-- Suporta a divisão proporcional de uma despesa/receita entre múltiplos contatos.
-- Cada divisão possui um `peso` relativo. A parcela de cada participante é calculada via:
+#### Participação, Divisão por Pesos e Devedor/Credor (`DivisaoTransacaoModel`)
+- A criação/edição de transações de despesa e receita unifica o compartilhamento de valores e o vínculo de terceiros em 3 modos: **Individual**, **Dividir** (rateio proporcional com `peso`) e **Devedor / Credor** (100% atribuído ou devido a um contato).
+- Quando há divisão por pesos, a parcela de cada participante é calculada via:
   $$\text{Valor do Contato} = \text{Valor Total} \times \left( \frac{\text{Peso do Contato}}{\sum \text{Pesos}} \right)$$
+- **Reembolsos Sempre Previstos**: quando o usuário paga ou recebe em nome de terceiros (no modo **Dividir** ou **Devedor / Credor**), são geradas transações paralelas `"Reembolso: ..."` sempre com `consolidada: false` (**Prevista**) e `devedorContato`/`credorContato` preenchidos, evitando dupla contagem no saldo bancário até a efetivação.
+- Quando outro contato paga ou recebe, apenas a cota do usuário é registrada como `"Partilha: ..."` vinculada ao credor ou devedor, com suporte completo a séries recorrentes (`process_recurrent_transactions`).
 - Se nenhuma divisão for cadastrada, o valor é atribuído 100% ao responsável pela conta.
 
 #### Recorrência e Parcelamentos (`RecorrenciaService` & `TransacaoRecorrenciaModel`)
@@ -294,7 +296,10 @@ fvm flutter test
 
 ## 📦 Deploy para Produção (Web)
 
-O projeto inclui scripts automatizados de deploy em PowerShell e Bash para compilação PWA / Web:
+O projeto inclui scripts automatizados de deploy em PowerShell e Bash para compilação WASM / Web com `--web-content-hash`:
+
+- Os entrypoints compilados (`main.dart.<hash>.wasm`, `main.dart.<hash>.mjs`, `main.dart.<hash>.js`) e os assets em `assets/` recebem hash de conteúdo, permitindo cache longo (`Cache-Control: public, max-age=31536000, immutable`) no Nginx para arquivos com hash e revalidação (`Cache-Control: no-cache, must-revalidate`) para `index.html`, `flutter_bootstrap.js`, `version.json`, `drift_worker.js` e `sqlite3.wasm`.
+- O script Bash realiza upload preferencialmente via `rsync --delete-after` para remover artefatos com hashes obsoletos após cada deploy.
 
 - **Linux / macOS**:
   ```bash

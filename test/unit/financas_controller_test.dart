@@ -1,5 +1,8 @@
+import 'package:appwrite/models.dart' as models;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
+import 'package:ppvdigital/app/login/login_controller.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
@@ -186,6 +189,34 @@ class MockFinancasRepoForController implements FinancasRepository {
   Stream<List<TransacaoModel>> watchTransacoes({required String usuarioId, required List<String> contaIds, DateTime? targetMonth}) => Stream.value(transacoes);
 }
 
+class MockLoginControllerForUnitTest extends LoginController {
+  @override
+  void init() {}
+
+  @override
+  Future<void> loadUser() async {}
+
+  @override
+  models.User? get currentUser => models.User.fromMap({
+        r'$id': 'u1',
+        r'$createdAt': '2026-01-01',
+        r'$updatedAt': '2026-01-01',
+        'name': 'Usuario Teste',
+        'registration': '2026-01-01',
+        'status': true,
+        'passwordUpdate': '2026-01-01',
+        'email': 'u1@test.com',
+        'phone': '',
+        'emailVerification': true,
+        'phoneVerification': false,
+        'mfa': false,
+        'accessedAt': '2026-01-01',
+        'labels': <dynamic>[],
+        'prefs': <String, dynamic>{},
+        'targets': <dynamic>[],
+      });
+}
+
 void main() {
   group('FinancasController Unit Tests', () {
     late MockFinancasRepoForController mockRepo;
@@ -194,6 +225,14 @@ void main() {
     setUp(() {
       mockRepo = MockFinancasRepoForController();
       controller = FinancasController(mockRepo);
+      if (GetIt.I.isRegistered<LoginController>()) {
+        GetIt.I.unregister<LoginController>();
+      }
+      GetIt.I.registerSingleton<LoginController>(MockLoginControllerForUnitTest());
+    });
+
+    tearDown(() {
+      GetIt.I.reset();
     });
 
     test('save and load financas filters properly parses JSON', () async {
@@ -712,6 +751,250 @@ void main() {
 
         expect(mockRepo.updateAccountBalanceCallCount, 1);
         expect(mockRepo.contas.first.saldoAtual, 1000.0);
+      });
+    });
+
+    group('Divisão Unificada e Devedor/Credor', () {
+      late ContaModel conta;
+      late ContatoModel userContato;
+      late ContatoModel amigoContato;
+
+      setUp(() {
+        conta = ContaModel(id: 'c1', name: 'Banco', userId: 'u1', saldoAtual: 500.0);
+        userContato = ContatoModel(id: 'ct_eu', ownerId: 'u1', nome: 'Eu', userId: 'u1');
+        amigoContato = ContatoModel(id: 'ct_joao', ownerId: 'u1', nome: 'João');
+        mockRepo.contas.add(conta);
+        controller.contasList.add(conta);
+        mockRepo.contatos.addAll([userContato, amigoContato]);
+        controller.contatosList.addAll([userContato, amigoContato]);
+      });
+
+      test('Divisão avulsa (usuário pagou): cria transação principal consolidada e reembolso SEMPRE previsto (consolidada: false) sem alterar saldo pelo reembolso', () async {
+        final success = await controller.createTransacao(
+          descricao: 'Jantar',
+          valor: 100.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 11, 15),
+          contaId: 'c1',
+          contaDestinoId: null,
+          consolidada: true,
+          categoriaId: 'cat1',
+          recorrente: false,
+          recorrenciaIndeterminada: false,
+          tipoRecorrencia: 'mês',
+          divisao: [
+            {'contatoResponsavel': 'ct_eu', 'peso': 1.0},
+            {'contatoResponsavel': 'ct_joao', 'peso': 1.0},
+          ],
+          pagadorRecebedorId: 'ct_eu',
+        );
+
+        expect(success, isTrue);
+
+        // Saldo deve ter sido reduzido apenas pelos R$ 100,00 pagos (500 - 100 = 400),
+        // e NÃO somar os R$ 50,00 do reembolso previsto!
+        expect(mockRepo.contas.first.saldoAtual, 400.0);
+
+        final txOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == '671f7a6f000cb3ab17b9',
+        ).toList();
+        expect(txOps.length, 2);
+
+        final mainTx = txOps[0]['data'] as Map<String, dynamic>;
+        expect(mainTx['descricao'], 'Jantar');
+        expect(mainTx['valor'], 100.0);
+        expect(mainTx['tipo'], 'despesa');
+        expect(mainTx['consolidada'], isTrue);
+
+        final refundTx = txOps[1]['data'] as Map<String, dynamic>;
+        expect(refundTx['descricao'], 'Reembolso: Jantar');
+        expect(refundTx['valor'], 50.0);
+        expect(refundTx['tipo'], 'receita');
+        expect(refundTx['consolidada'], isFalse);
+        expect(refundTx['devedorContato'], 'ct_joao');
+        expect(refundTx['credorContato'], isNull);
+
+        // Verifica divisões criadas (2 na principal + 1 para o usuário no reembolso)
+        final divOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == 'divisao_transacoes',
+        ).toList();
+        expect(divOps.length, 3);
+      });
+
+      test('Modo 100% de outro contato (usuário pagou por terceiro): cria despesa principal com divisão 100% do terceiro e receita de Reembolso prevista com devedorContato', () async {
+        final success = await controller.createTransacao(
+          descricao: 'Farmácia João',
+          valor: 80.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 11, 15),
+          contaId: 'c1',
+          contaDestinoId: null,
+          consolidada: true,
+          categoriaId: null,
+          recorrente: false,
+          recorrenciaIndeterminada: false,
+          tipoRecorrencia: 'mês',
+          divisao: [
+            {'contatoResponsavel': 'ct_joao', 'peso': 1.0},
+          ],
+          pagadorRecebedorId: 'ct_eu',
+        );
+
+        expect(success, isTrue);
+        expect(mockRepo.contas.first.saldoAtual, 420.0);
+
+        final txOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == '671f7a6f000cb3ab17b9',
+        ).toList();
+        expect(txOps.length, 2);
+
+        final mainTx = txOps[0]['data'] as Map<String, dynamic>;
+        expect(mainTx['descricao'], 'Farmácia João');
+        expect(mainTx['valor'], 80.0);
+        expect(mainTx['consolidada'], isTrue);
+
+        final refundTx = txOps[1]['data'] as Map<String, dynamic>;
+        expect(refundTx['descricao'], 'Reembolso: Farmácia João');
+        expect(refundTx['valor'], 80.0);
+        expect(refundTx['tipo'], 'receita');
+        expect(refundTx['consolidada'], isFalse);
+        expect(refundTx['devedorContato'], 'ct_joao');
+
+        // Divisão da principal atribuída 100% a ct_joao e divisão do reembolso ao usuário
+        final divOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == 'divisao_transacoes',
+        ).toList();
+        expect(divOps.length, 2);
+        expect((divOps[0]['data'] as Map<String, dynamic>)['contatoResponsavel'], 'ct_joao');
+        expect((divOps[1]['data'] as Map<String, dynamic>)['contatoResponsavel'], 'ct_eu');
+      });
+
+      test('Divisão avulsa (outro contato pagou): cria apenas transação Partilha com o valor da cota do usuário e credorContato', () async {
+        final success = await controller.createTransacao(
+          descricao: 'Uber',
+          valor: 60.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 11, 15),
+          contaId: 'c1',
+          contaDestinoId: null,
+          consolidada: false,
+          categoriaId: null,
+          recorrente: false,
+          recorrenciaIndeterminada: false,
+          tipoRecorrencia: 'mês',
+          divisao: [
+            {'contatoResponsavel': 'ct_eu', 'peso': 1.0},
+            {'contatoResponsavel': 'ct_joao', 'peso': 2.0},
+          ],
+          pagadorRecebedorId: 'ct_joao',
+        );
+
+        expect(success, isTrue);
+        expect(mockRepo.contas.first.saldoAtual, 500.0);
+
+        final txOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == '671f7a6f000cb3ab17b9',
+        ).toList();
+        expect(txOps.length, 1);
+
+        final partilhaTx = txOps[0]['data'] as Map<String, dynamic>;
+        expect(partilhaTx['descricao'], 'Partilha: Uber');
+        expect(partilhaTx['valor'], 20.0);
+        expect(partilhaTx['tipo'], 'despesa');
+        expect(partilhaTx['consolidada'], isFalse);
+        expect(partilhaTx['credorContato'], 'ct_joao');
+        expect(partilhaTx['devedorContato'], isNull);
+
+        final divOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == 'divisao_transacoes',
+        ).toList();
+        expect(divOps.length, 1);
+        expect((divOps[0]['data'] as Map<String, dynamic>)['contatoResponsavel'], 'ct_eu');
+      });
+
+      test('Divisão recorrente (usuário pagou): cria série recorrente principal e série recorrente de Reembolso prevista para cada parcela', () async {
+        final success = await controller.createTransacao(
+          descricao: 'Aluguel',
+          valor: 1000.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 1, 10),
+          contaId: 'c1',
+          contaDestinoId: null,
+          consolidada: true,
+          categoriaId: null,
+          recorrente: true,
+          recorrenciaIndeterminada: false,
+          tipoRecorrencia: 'mês',
+          totalParcelas: 2,
+          divisao: [
+            {'contatoResponsavel': 'ct_eu', 'peso': 1.0},
+            {'contatoResponsavel': 'ct_joao', 'peso': 1.0},
+          ],
+          pagadorRecebedorId: 'ct_eu',
+        );
+
+        expect(success, isTrue);
+
+        // Apenas a série principal consolidada impacta o saldo (-2000 -> 500 - 2000 = -1500)
+        expect(mockRepo.contas.first.saldoAtual, -1500.0);
+
+        // 2 regras de recorrência criadas (principal + reembolso)
+        expect(mockRepo.createdRecorrencias.length, 2);
+
+        final txOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == '671f7a6f000cb3ab17b9',
+        ).toList();
+        // 2 parcelas principais + 2 parcelas de reembolso = 4 transações
+        expect(txOps.length, 4);
+
+        final refundTxs = txOps.where(
+          (op) => ((op['data'] as Map<String, dynamic>)['descricao'] as String).startsWith('Reembolso:'),
+        ).toList();
+        expect(refundTxs.length, 2);
+        for (final rOp in refundTxs) {
+          final rData = rOp['data'] as Map<String, dynamic>;
+          expect(rData['valor'], 500.0);
+          expect(rData['tipo'], 'receita');
+          expect(rData['consolidada'], isFalse);
+          expect(rData['devedorContato'], 'ct_joao');
+        }
+      });
+
+      test('Divisão recorrente (outro contato pagou): cria série Partilha com valor da cota do usuário e credorContato', () async {
+        final success = await controller.createTransacao(
+          descricao: 'Streaming',
+          valor: 40.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 1, 10),
+          contaId: 'c1',
+          contaDestinoId: null,
+          consolidada: false,
+          categoriaId: null,
+          recorrente: true,
+          recorrenciaIndeterminada: false,
+          tipoRecorrencia: 'mês',
+          totalParcelas: 2,
+          divisao: [
+            {'contatoResponsavel': 'ct_eu', 'peso': 1.0},
+            {'contatoResponsavel': 'ct_joao', 'peso': 1.0},
+          ],
+          pagadorRecebedorId: 'ct_joao',
+        );
+
+        expect(success, isTrue);
+        expect(mockRepo.createdRecorrencias.length, 1);
+
+        final txOps = mockRepo.executedBatches.where(
+          (op) => op['action'] == 'create' && op['tableId'] == '671f7a6f000cb3ab17b9',
+        ).toList();
+        expect(txOps.length, 2);
+        for (final op in txOps) {
+          final data = op['data'] as Map<String, dynamic>;
+          expect((data['descricao'] as String).startsWith('Partilha: Streaming'), isTrue);
+          expect(data['valor'], 20.0);
+          expect(data['credorContato'], 'ct_joao');
+          expect(data['consolidada'], isFalse);
+        }
       });
     });
   });

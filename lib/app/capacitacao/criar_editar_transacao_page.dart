@@ -2,10 +2,15 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/util.dart';
 import 'package:routefly/routefly.dart';
+
+enum ModoParticipacao { individual, dividir, devedorCredor }
+
+enum RelacaoContato { meDeve, euDevo }
 
 Route routeBuilder(BuildContext context, RouteSettings settings) {
   final args = settings.arguments;
@@ -67,8 +72,9 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
   String? _selectedContaId;
   String? _selectedContaDestinoId;
   String? _selectedCategoriaId;
-  String? _selectedDevedorContatoId;
-  String? _selectedCredorContatoId;
+  ModoParticipacao _modoParticipacao = ModoParticipacao.individual;
+  RelacaoContato _relacaoContato = RelacaoContato.meDeve;
+  String? _selectedVinculoContatoId;
   bool _consolidada = false;
 
   // Recurrencia fields
@@ -114,8 +120,6 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
       _selectedContaId = t.conta?.id;
       _selectedContaDestinoId = t.contaDestino?.id;
       _selectedCategoriaId = t.categoria?.id;
-      _selectedDevedorContatoId = t.devedorContato?.id;
-      _selectedCredorContatoId = t.credorContato?.id;
       _consolidada = t.consolidada;
 
       // Recurrence
@@ -131,9 +135,8 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
         _tipoRecorrencia = t.recorrencia!.tipoRecorrencia;
 
         // Parse (Parcela X/Y) se presente na descrição
-        final match = RegExp(
-          r'^(.*?)\s*\(Parcela\s+(\d+)/(\d+)\)$',
-        ).firstMatch(t.descricao);
+        final match = RegExp(r'^(.*?)\s*\(Parcela\s+(\d+)/(\d+)\)$')
+            .firstMatch(t.descricao);
         if (match != null) {
           _descricaoController.text = match.group(1)!.trim();
           final int? currentParcelFromDesc = int.tryParse(match.group(2)!);
@@ -153,6 +156,37 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
           'contatoResponsavel': div.contatoResponsavel,
           'peso': div.peso,
         });
+      }
+
+      final userContatoId = _resolveUserContatoId();
+      if (t.devedorContato != null || t.credorContato != null) {
+        _modoParticipacao = ModoParticipacao.devedorCredor;
+        if (t.devedorContato != null) {
+          _selectedVinculoContatoId = t.devedorContato!.id;
+          _relacaoContato = RelacaoContato.meDeve;
+        } else {
+          _selectedVinculoContatoId = t.credorContato!.id;
+          _relacaoContato = RelacaoContato.euDevo;
+        }
+        if (_divisoes.isEmpty) {
+          _initializeUserDivisao();
+        }
+      } else if (t.divisoes.length > 1 ||
+          (t.divisoes.length == 1 &&
+              t.divisoes.first.contatoResponsavel != userContatoId)) {
+        _modoParticipacao = ModoParticipacao.dividir;
+        _pagadorRecebedorId = userContatoId.isNotEmpty
+            ? userContatoId
+            : '__self__';
+      } else {
+        _modoParticipacao = ModoParticipacao.individual;
+        if (_divisoes.isEmpty) {
+          _initializeUserDivisao();
+        } else {
+          _pagadorRecebedorId = userContatoId.isNotEmpty
+              ? userContatoId
+              : '__self__';
+        }
       }
     } else {
       _initializeUserDivisao();
@@ -181,23 +215,21 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
     }
   }
 
+  String _resolveUserContatoId() {
+    final currentUser = Core.maybeLoginController?.currentUser;
+    if (currentUser == null) return '';
+    final userContato = Core.financasController.contatosList.firstWhere(
+      (c) => c.userId == currentUser.$id,
+      orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
+    );
+    return userContato.id;
+  }
+
   void _initializeUserDivisao() {
     if (_divisoes.isNotEmpty) return;
-    final currentUser = Core.loginController.currentUser;
-    String userContatoId = '';
-    if (currentUser != null) {
-      final userContato = Core.financasController.contatosList.firstWhere(
-        (c) => c.userId == currentUser.$id,
-        orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
-      );
-      if (userContato.id.isNotEmpty) {
-        userContatoId = userContato.id;
-      }
-    }
+    final userContatoId = _resolveUserContatoId();
     _divisoes.add({'contatoResponsavel': userContatoId, 'peso': 1.0});
-    if (userContatoId.isNotEmpty) {
-      _pagadorRecebedorId = userContatoId;
-    }
+    _pagadorRecebedorId = userContatoId.isNotEmpty ? userContatoId : '__self__';
   }
 
   @override
@@ -256,7 +288,10 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancelar', style: TextStyle(color: Colors.grey)),
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(color: AppColors.textSecondaryLight),
+            ),
           ),
         ],
       ),
@@ -285,6 +320,50 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
     final double valor =
         evalValor ?? double.tryParse(_valorController.text) ?? 0.0;
 
+    final List<Map<String, dynamic>> divisaoToSave;
+    final String? devedorId;
+    final String? credorId;
+    final String? pagadorId;
+
+    if (_tipo == 'transferencia' ||
+        _modoParticipacao == ModoParticipacao.individual) {
+      divisaoToSave = const [];
+      devedorId = null;
+      credorId = null;
+      pagadorId = null;
+    } else if (_modoParticipacao == ModoParticipacao.dividir) {
+      divisaoToSave = _divisoes;
+      devedorId = null;
+      credorId = null;
+      pagadorId = _pagadorRecebedorId;
+    } else {
+      final bool isHundredPercentForOther =
+          widget.editingItem == null &&
+          ((_tipo == 'despesa' && _relacaoContato == RelacaoContato.meDeve) ||
+              (_tipo == 'receita' && _relacaoContato == RelacaoContato.euDevo));
+      final vinculoId = _selectedVinculoContatoId;
+      if (isHundredPercentForOther &&
+          vinculoId != null &&
+          vinculoId.isNotEmpty) {
+        final userContatoId = _resolveUserContatoId();
+        divisaoToSave = [
+          {'contatoResponsavel': vinculoId, 'peso': 1.0},
+        ];
+        pagadorId = userContatoId.isNotEmpty ? userContatoId : '__self__';
+        devedorId = null;
+        credorId = null;
+      } else {
+        divisaoToSave = const [];
+        pagadorId = null;
+        devedorId = _relacaoContato == RelacaoContato.meDeve
+            ? _selectedVinculoContatoId
+            : null;
+        credorId = _relacaoContato == RelacaoContato.euDevo
+            ? _selectedVinculoContatoId
+            : null;
+      }
+    }
+
     final bool success;
     if (widget.editingItem != null) {
       success = await Core.financasController.updateTransacao(
@@ -299,10 +378,10 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
             : null,
         consolidada: _consolidada,
         categoriaId: _selectedCategoriaId,
-        divisao: _divisoes,
+        divisao: divisaoToSave,
         optionRecorrencia: optionRecorrencia,
-        devedorContatoId: _selectedDevedorContatoId,
-        credorContatoId: _selectedCredorContatoId,
+        devedorContatoId: devedorId,
+        credorContatoId: credorId,
         parcelaInicio: int.tryParse(_parcelaInicioController.text) ?? 1,
         tipoRecorrencia: _recorrente ? _tipoRecorrencia : null,
         frequencia: _recorrente
@@ -336,10 +415,10 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
         frequencia: freq,
         totalParcelas: parcelas,
         parcelaInicio: startParcel,
-        divisao: _divisoes,
-        devedorContatoId: _selectedDevedorContatoId,
-        credorContatoId: _selectedCredorContatoId,
-        pagadorRecebedorId: _pagadorRecebedorId,
+        divisao: divisaoToSave,
+        devedorContatoId: devedorId,
+        credorContatoId: credorId,
+        pagadorRecebedorId: pagadorId,
       );
     }
 
@@ -391,7 +470,7 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
               onPressed: () => Navigator.of(context).pop(),
               child: const Text(
                 'Cancelar',
-                style: TextStyle(color: Colors.grey),
+                style: TextStyle(color: AppColors.textSecondaryLight),
               ),
             ),
           ],
@@ -412,7 +491,10 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(true),
-              child: const Text('Excluir', style: TextStyle(color: Colors.red)),
+              child: const Text(
+                'Excluir',
+                style: TextStyle(color: AppColors.pastelError),
+              ),
             ),
           ],
         ),
@@ -459,9 +541,564 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
   }
 
   void _removeResponsavel(int index) {
+    if (_divisoes.length <= 1) return;
     setState(() {
       _divisoes.removeAt(index);
     });
+  }
+
+  void _onModoParticipacaoChanged(ModoParticipacao novoModo) {
+    setState(() {
+      _modoParticipacao = novoModo;
+      if (novoModo == ModoParticipacao.dividir && _divisoes.length < 2) {
+        if (_divisoes.isEmpty) {
+          _initializeUserDivisao();
+        }
+        if (_divisoes.length < 2) {
+          _divisoes.add({'contatoResponsavel': '', 'peso': 1.0});
+        }
+      }
+      if (novoModo == ModoParticipacao.devedorCredor &&
+          widget.editingItem == null &&
+          ((_tipo == 'despesa' && _relacaoContato == RelacaoContato.euDevo) ||
+              (_tipo == 'receita' &&
+                  _relacaoContato == RelacaoContato.meDeve))) {
+        _consolidada = false;
+      }
+    });
+  }
+
+  Widget _buildParticipacaoSection(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final titleColor = isDark
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Participação na Transação',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 15,
+            color: titleColor,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        SegmentedButton<ModoParticipacao>(
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment<ModoParticipacao>(
+              value: ModoParticipacao.individual,
+              label: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Individual'),
+              ),
+            ),
+            ButtonSegment<ModoParticipacao>(
+              value: ModoParticipacao.dividir,
+              label: FittedBox(fit: BoxFit.scaleDown, child: Text('Dividir')),
+            ),
+            ButtonSegment<ModoParticipacao>(
+              value: ModoParticipacao.devedorCredor,
+              label: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text('Devedor / Credor'),
+              ),
+            ),
+          ],
+          selected: {_modoParticipacao},
+          onSelectionChanged: (selection) {
+            if (selection.isNotEmpty) {
+              _onModoParticipacaoChanged(selection.first);
+            }
+          },
+        ),
+        if (_modoParticipacao == ModoParticipacao.dividir) ...[
+          const SizedBox(height: AppSpacing.md),
+          _buildModoDividir(context),
+        ] else if (_modoParticipacao == ModoParticipacao.devedorCredor) ...[
+          const SizedBox(height: AppSpacing.md),
+          _buildModoDevedorCredor(context),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildModoDividir(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primaryColor = isDark
+        ? AppColors.primaryDark
+        : AppColors.primaryLight;
+    final primaryContainerColor = isDark
+        ? AppColors.primaryContainerDark
+        : AppColors.primaryContainerLight;
+    final onPrimaryContainerColor = isDark
+        ? AppColors.onPrimaryContainerDark
+        : AppColors.onPrimaryContainerLight;
+    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+
+    return Observer(
+      builder: (context) {
+        final contatos = Core.financasController.contatosList;
+        final userContatoId = _resolveUserContatoId();
+        final labelText = _tipo == 'despesa' ? 'Quem pagou?' : 'Quem recebeu?';
+
+        final payerItems = <DropdownMenuItem<String?>>[];
+        if (userContatoId.isEmpty && !contatos.any((c) => c.id == '__self__')) {
+          payerItems.add(
+            const DropdownMenuItem<String?>(
+              value: '__self__',
+              child: Text('Você (Principal)', overflow: TextOverflow.ellipsis),
+            ),
+          );
+        }
+        final seenIds = <String>{};
+        for (final c in contatos) {
+          if (seenIds.add(c.id)) {
+            payerItems.add(
+              DropdownMenuItem<String?>(
+                value: c.id,
+                child: Text(
+                  c.id == userContatoId ? '${c.nome} (Você)' : c.nome,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            );
+          }
+        }
+
+        final validPayerValues = payerItems.map((e) => e.value).toSet();
+        final String? effectivePayer =
+            validPayerValues.contains(_pagadorRecebedorId)
+            ? _pagadorRecebedorId
+            : (validPayerValues.isNotEmpty ? validPayerValues.first : null);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<String?>(
+              key: ValueKey('payer_${effectivePayer}_$_tipo'),
+              isExpanded: true,
+              initialValue: effectivePayer,
+              decoration: InputDecoration(
+                labelText: labelText,
+                border: const OutlineInputBorder(),
+              ),
+              items: payerItems,
+              onChanged: (val) {
+                setState(() {
+                  _pagadorRecebedorId = val;
+                  if (widget.editingItem == null &&
+                      val != null &&
+                      val != '__self__' &&
+                      val != userContatoId) {
+                    _consolidada = false;
+                  }
+                });
+              },
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Selecione uma opção';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _valorController,
+              builder: (context, value, child) {
+                final double totalValor =
+                    evaluateMathExpression(value.text.trim()) ?? 0.0;
+                final double totalPeso = _divisoes.fold<double>(
+                  0.0,
+                  (sum, d) => sum + ((d['peso'] as num?)?.toDouble() ?? 0.0),
+                );
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Participantes e Pesos',
+                            style: TextStyle(fontWeight: FontWeight.w600),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _addResponsavel,
+                          icon: const Icon(Icons.add),
+                          label: const Text('Participante'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    for (int index = 0; index < _divisoes.length; index++)
+                      Builder(
+                        builder: (context) {
+                          final div = _divisoes[index];
+                          final double peso =
+                              (div['peso'] as num?)?.toDouble() ?? 0.0;
+                          final double ratio = totalPeso > 0
+                              ? (peso / totalPeso)
+                              : 0.0;
+                          final double pct = ratio * 100.0;
+                          final double share = totalValor * ratio;
+                          final String? currentResp =
+                              div['contatoResponsavel'] as String?;
+                          final bool hasValidResp =
+                              currentResp != null &&
+                              currentResp.isNotEmpty &&
+                              contatos.any((c) => c.id == currentResp);
+
+                          return Padding(
+                            key: ObjectKey(div),
+                            padding: const EdgeInsets.only(
+                              bottom: AppSpacing.sm,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 3,
+                                      child: DropdownButtonFormField<String?>(
+                                        key: ValueKey(
+                                          'resp_${identityHashCode(div)}_${hasValidResp ? currentResp : ''}',
+                                        ),
+                                        isExpanded: true,
+                                        initialValue: hasValidResp
+                                            ? currentResp
+                                            : null,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Responsável',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        items: contatos.map((c) {
+                                          return DropdownMenuItem<String?>(
+                                            value: c.id,
+                                            child: Text(
+                                              c.nome,
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          );
+                                        }).toList(),
+                                        onChanged: (val) {
+                                          setState(() {
+                                            div['contatoResponsavel'] =
+                                                val ?? '';
+                                          });
+                                        },
+                                        validator: (val) {
+                                          if (val == null ||
+                                              val.trim().isEmpty) {
+                                            return 'Selecione';
+                                          }
+                                          return null;
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.mdSm),
+                                    Expanded(
+                                      flex: 2,
+                                      child: TextFormField(
+                                        initialValue: peso % 1 == 0
+                                            ? peso.toInt().toString()
+                                            : peso.toString(),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Peso',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        onChanged: (val) {
+                                          final parsed = double.tryParse(
+                                            val.replaceAll(',', '.').trim(),
+                                          );
+                                          setState(() {
+                                            div['peso'] = parsed ?? 0.0;
+                                          });
+                                        },
+                                        validator: (val) {
+                                          final parsed = double.tryParse(
+                                            (val ?? '')
+                                                .replaceAll(',', '.')
+                                                .trim(),
+                                          );
+                                          if (parsed == null || parsed <= 0) {
+                                            return 'Peso inválido';
+                                          }
+                                          return null;
+                                        },
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Remover participante',
+                                      icon: Icon(
+                                        Icons.remove_circle_outline,
+                                        color: _divisoes.length > 1
+                                            ? AppColors.pastelError
+                                            : borderColor,
+                                      ),
+                                      onPressed: _divisoes.length > 1
+                                          ? () => _removeResponsavel(index)
+                                          : null,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.xs),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.sm,
+                                    vertical: AppSpacing.xxs,
+                                  ),
+                                  decoration: AppDecorations.badge(
+                                    backgroundColor: primaryContainerColor,
+                                    borderColor: primaryColor.withValues(
+                                      alpha: 0.25,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${pct.toStringAsFixed(0)}% • ${share.toCurrency()}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: onPrimaryContainerColor,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    _buildDividirSummaryBanner(
+                      context,
+                      effectivePayer: effectivePayer,
+                      userContatoId: userContatoId,
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildDividirSummaryBanner(
+    BuildContext context, {
+    required String? effectivePayer,
+    required String userContatoId,
+  }) {
+    final bool isUserPayer =
+        effectivePayer == null ||
+        effectivePayer == '__self__' ||
+        (userContatoId.isNotEmpty && effectivePayer == userContatoId);
+    final String summaryText;
+    if (widget.editingItem != null) {
+      summaryText = 'Os pesos atualizados recalculam a cota de cada participante nesta transação.';
+    } else if (isUserPayer) {
+      final tipoReembolso = _tipo == 'despesa' ? 'receita' : 'despesa';
+      summaryText =
+          'Ao salvar, será criada automaticamente a $tipoReembolso Prevista "Reembolso" para os demais participantes.';
+    } else {
+      summaryText = 'Ao salvar, será criada apenas a sua "Partilha" proporcional vinculada ao pagador/recebedor.';
+    }
+
+    return Container(
+      margin: const EdgeInsets.only(top: AppSpacing.xs),
+      padding: const EdgeInsets.all(AppSpacing.mdSm),
+      decoration: AppDecorations.card(
+        backgroundColor: AppColors.pastelInfoContainer,
+        borderColor: AppColors.pastelInfo,
+        borderRadius: AppRadius.roundedMd,
+        shadows: const [],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.info_outline,
+            size: 18,
+            color: AppColors.onPastelInfoContainer,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              summaryText,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.onPastelInfoContainer,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildModoDevedorCredor(BuildContext context) {
+    return Observer(
+      builder: (context) {
+        final contatos = Core.financasController.contatosList;
+        final userContatoId = _resolveUserContatoId();
+        final selectableContatos = contatos
+            .where(
+              (c) => c.id != userContatoId || c.id == _selectedVinculoContatoId,
+            )
+            .toList();
+        final String? effectiveVinculo =
+            selectableContatos.any((c) => c.id == _selectedVinculoContatoId)
+            ? _selectedVinculoContatoId
+            : null;
+
+        const String meDeveTitle = 'Ele me deve';
+        final String meDeveSubtitle = _tipo == 'despesa'
+            ? 'Eu paguei por ele • Gera reembolso previsto a receber'
+            : 'Valor a receber diretamente deste contato';
+        final String euDevoTitle = _tipo == 'despesa'
+            ? 'Eu devo a ele'
+            : 'Eu devo repassar';
+        final String euDevoSubtitle = _tipo == 'despesa'
+            ? 'Ele pagou por mim • Registra valor devido a pagar'
+            : 'Recebi por ele • Gera reembolso previsto a pagar';
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DropdownButtonFormField<String?>(
+              key: ValueKey('vinculo_$effectiveVinculo'),
+              isExpanded: true,
+              initialValue: effectiveVinculo,
+              decoration: const InputDecoration(
+                labelText: 'Contato',
+                border: OutlineInputBorder(),
+              ),
+              items: selectableContatos.map((c) {
+                return DropdownMenuItem<String?>(
+                  value: c.id,
+                  child: Text(c.nome, overflow: TextOverflow.ellipsis),
+                );
+              }).toList(),
+              onChanged: (val) {
+                setState(() {
+                  _selectedVinculoContatoId = val;
+                });
+              },
+              validator: (val) {
+                if (val == null || val.isEmpty) {
+                  return 'Selecione um contato';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: AppSpacing.mdSm),
+            _buildRelacaoCard(
+              context,
+              value: RelacaoContato.meDeve,
+              title: meDeveTitle,
+              subtitle: meDeveSubtitle,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            _buildRelacaoCard(
+              context,
+              value: RelacaoContato.euDevo,
+              title: euDevoTitle,
+              subtitle: euDevoSubtitle,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildRelacaoCard(
+    BuildContext context, {
+    required RelacaoContato value,
+    required String title,
+    required String subtitle,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bool selected = _relacaoContato == value;
+    final primaryColor = isDark
+        ? AppColors.primaryDark
+        : AppColors.primaryLight;
+    final primaryContainerColor = isDark
+        ? AppColors.primaryContainerDark
+        : AppColors.primaryContainerLight;
+    final surfaceColor = isDark
+        ? AppColors.surfaceDark
+        : AppColors.surfaceLight;
+    final borderColor = isDark ? AppColors.borderDark : AppColors.borderLight;
+    final textPrimary = isDark
+        ? AppColors.textPrimaryDark
+        : AppColors.textPrimaryLight;
+    final textSecondary = isDark
+        ? AppColors.textSecondaryDark
+        : AppColors.textSecondaryLight;
+
+    return InkWell(
+      borderRadius: AppRadius.roundedMd,
+      onTap: () {
+        setState(() {
+          _relacaoContato = value;
+          if (widget.editingItem == null &&
+              ((_tipo == 'despesa' && value == RelacaoContato.euDevo) ||
+                  (_tipo == 'receita' && value == RelacaoContato.meDeve))) {
+            _consolidada = false;
+          }
+        });
+      },
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.mdSm),
+        decoration: AppDecorations.card(
+          isDark: isDark,
+          backgroundColor: selected ? primaryContainerColor : surfaceColor,
+          borderColor: selected ? primaryColor : borderColor,
+          borderRadius: AppRadius.roundedMd,
+          shadows: const [],
+        ),
+        child: Row(
+          children: [
+            Icon(
+              selected
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
+              color: selected ? primaryColor : textSecondary,
+            ),
+            const SizedBox(width: AppSpacing.mdSm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      color: textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    subtitle,
+                    style: TextStyle(fontSize: 12, color: textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -552,7 +1189,7 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                           labelText: 'Valor (R\$)',
                           helperText: helperText,
                           helperStyle: const TextStyle(
-                            color: Colors.green,
+                            color: AppColors.pastelSuccess,
                             fontWeight: FontWeight.bold,
                           ),
                           border: const OutlineInputBorder(),
@@ -789,121 +1426,14 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                 );
               },
             ),
-            const SizedBox(height: 16),
-            Observer(
-              builder: (context) {
-                final contatos = Core.financasController.contatosList;
-                final bool hasDevedor = _selectedDevedorContatoId != null;
-                return DropdownButtonFormField<String?>(
-                  key: ValueKey('devedor_$_selectedDevedorContatoId'),
-                  isExpanded: true,
-                  initialValue: _selectedDevedorContatoId,
-                  decoration: InputDecoration(
-                    labelText: 'Devedor Contato (Opcional)',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasDevedor)
-                          IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            tooltip: 'Remover devedor',
-                            onPressed: () {
-                              setState(() {
-                                _selectedDevedorContatoId = null;
-                              });
-                            },
-                          ),
-                        const Tooltip(
-                          triggerMode: TooltipTriggerMode.tap,
-                          message: 'Contato que deve este valor a você.',
-                          child: Padding(
-                            padding: EdgeInsets.only(right: 8.0),
-                            child: Icon(Icons.info_outline, size: 20),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      child: Text('Nenhum'),
-                    ),
-                    ...contatos.map((c) {
-                      return DropdownMenuItem<String?>(
-                        value: c.id,
-                        child: Text(c.nome, overflow: TextOverflow.ellipsis),
-                      );
-                    }),
-                  ],
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedDevedorContatoId = val;
-                    });
-                  },
-                );
-              },
-            ),
-            const SizedBox(height: 16),
-            Observer(
-              builder: (context) {
-                final contatos = Core.financasController.contatosList;
-                final bool hasCredor = _selectedCredorContatoId != null;
-                return DropdownButtonFormField<String?>(
-                  key: ValueKey('credor_$_selectedCredorContatoId'),
-                  isExpanded: true,
-                  initialValue: _selectedCredorContatoId,
-                  decoration: InputDecoration(
-                    labelText: 'Credor Contato (Opcional)',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (hasCredor)
-                          IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            tooltip: 'Remover credor',
-                            onPressed: () {
-                              setState(() {
-                                _selectedCredorContatoId = null;
-                              });
-                            },
-                          ),
-                        const Tooltip(
-                          triggerMode: TooltipTriggerMode.tap,
-                          message: 'Contato a quem você deve este valor.',
-                          child: Padding(
-                            padding: EdgeInsets.only(right: 8.0),
-                            child: Icon(Icons.info_outline, size: 20),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      child: Text('Nenhum'),
-                    ),
-                    ...contatos.map((c) {
-                      return DropdownMenuItem<String?>(
-                        value: c.id,
-                        child: Text(c.nome, overflow: TextOverflow.ellipsis),
-                      );
-                    }),
-                  ],
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedCredorContatoId = val;
-                    });
-                  },
-                );
-              },
-            ),
-            if (widget.editingItem == null || widget.editingItem!.recorrencia == null) ...[
+            if (widget.editingItem == null ||
+                widget.editingItem!.recorrencia == null) ...[
               const SizedBox(height: 16),
               CheckboxListTile(
                 title: const Text('Repetir esta transação (Recorrência)'),
-                subtitle: const Text('Permite transformar ou criar uma transação com parcelas.'),
+                subtitle: const Text(
+                  'Permite transformar ou criar uma transação com parcelas.',
+                ),
                 value: _recorrente,
                 onChanged: (val) {
                   setState(() {
@@ -927,200 +1457,13 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
               const SizedBox(height: 8),
               _buildRecurrenceFields(),
             ],
-            const SizedBox(height: 16),
-            const Divider(),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Divisão de Valores (Pesos)',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                TextButton.icon(
-                  onPressed: _addResponsavel,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Responsável'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ListView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _divisoes.length,
-              itemBuilder: (context, index) {
-                final div = _divisoes[index];
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8.0),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: Observer(
-                          builder: (context) {
-                            final contatos =
-                                Core.financasController.contatosList;
-                            return DropdownButtonFormField<String?>(
-                              isExpanded: true,
-                              initialValue:
-                                  (div['contatoResponsavel'] == null ||
-                                      (div['contatoResponsavel'] as String)
-                                          .isEmpty)
-                                  ? null
-                                  : div['contatoResponsavel'] as String?,
-                              decoration: const InputDecoration(
-                                labelText: 'Responsável',
-                                border: OutlineInputBorder(),
-                              ),
-                              items: contatos.map((c) {
-                                return DropdownMenuItem(
-                                  value: c.id,
-                                  child: Text(
-                                    c.nome,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                );
-                              }).toList(),
-                              onChanged: (val) {
-                                setState(() {
-                                  div['contatoResponsavel'] = val ?? '';
-                                });
-                              },
-                              validator: (value) {
-                                if (value == null || value.trim().isEmpty) {
-                                  return 'Selecione';
-                                }
-                                return null;
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        flex: 2,
-                        child: TextFormField(
-                          initialValue: div['peso'].toString(),
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          decoration: const InputDecoration(
-                            labelText: 'Peso',
-                            border: OutlineInputBorder(),
-                          ),
-                          onChanged: (val) {
-                            div['peso'] = double.tryParse(val) ?? 1.0;
-                          },
-                          validator: (value) {
-                            if (value == null ||
-                                double.tryParse(value) == null) {
-                              return 'Peso inválido';
-                            }
-                            return null;
-                          },
-                        ),
-                      ),
-                      IconButton(
-                        icon: const Icon(
-                          Icons.remove_circle,
-                          color: Colors.red,
-                        ),
-                        onPressed: () => _removeResponsavel(index),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
-            if (_divisoes.length > 1 &&
-                (_tipo == 'despesa' || _tipo == 'receita')) ...[
-              const SizedBox(height: 16),
-              Observer(
-                builder: (context) {
-                  final labelText = _tipo == 'despesa'
-                      ? 'Quem pagou?'
-                      : 'Quem recebeu?';
-                  final contatos = Core.financasController.contatosList;
-                  final availableContactIds = _divisoes
-                      .map((d) => d['contatoResponsavel'] as String?)
-                      .where((id) => id != null && id.isNotEmpty)
-                      .toSet();
-
-                  // Make sure _pagadorRecebedorId is still in available options, otherwise reset it
-                  if (_pagadorRecebedorId != null &&
-                      !availableContactIds.contains(_pagadorRecebedorId)) {
-                    final currentUser = Core.loginController.currentUser;
-                    final userContato = contatos.firstWhere(
-                      (c) => currentUser != null && c.userId == currentUser.$id,
-                      orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
-                    );
-                    if (userContato.id.isNotEmpty &&
-                        availableContactIds.contains(userContato.id)) {
-                      _pagadorRecebedorId = userContato.id;
-                    } else if (availableContactIds.isNotEmpty) {
-                      _pagadorRecebedorId = availableContactIds.first;
-                    } else {
-                      _pagadorRecebedorId = null;
-                    }
-                  } else if (_pagadorRecebedorId == null &&
-                      availableContactIds.isNotEmpty) {
-                    final currentUser = Core.loginController.currentUser;
-                    final userContato = contatos.firstWhere(
-                      (c) => currentUser != null && c.userId == currentUser.$id,
-                      orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
-                    );
-                    if (userContato.id.isNotEmpty &&
-                        availableContactIds.contains(userContato.id)) {
-                      _pagadorRecebedorId = userContato.id;
-                    } else {
-                      _pagadorRecebedorId = availableContactIds.first;
-                    }
-                  }
-
-                  return DropdownButtonFormField<String>(
-                    isExpanded: true,
-                    initialValue: _pagadorRecebedorId,
-                    decoration: InputDecoration(
-                      labelText: labelText,
-                      border: const OutlineInputBorder(),
-                    ),
-                    items: availableContactIds.map((id) {
-                      final contact = contatos.firstWhere(
-                        (c) => c.id == id,
-                        orElse: () => ContatoModel(
-                          id: id!,
-                          ownerId: '',
-                          nome: 'Desconhecido',
-                        ),
-                      );
-                      return DropdownMenuItem(
-                        value: id,
-                        child: Text(
-                          contact.nome,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      setState(() {
-                        _pagadorRecebedorId = val;
-                      });
-                    },
-                    validator: (value) {
-                      if (_divisoes.length > 1 &&
-                          (value == null || value.isEmpty)) {
-                        return 'Selecione uma opção';
-                      }
-                      return null;
-                    },
-                  );
-                },
-              ),
+            if (_tipo != 'transferencia') ...[
+              const SizedBox(height: AppSpacing.md),
+              const Divider(),
+              const SizedBox(height: AppSpacing.sm),
+              _buildParticipacaoSection(context),
             ],
-            const SizedBox(height: 24),
+            const SizedBox(height: AppSpacing.lg),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -1133,14 +1476,19 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                             height: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation(Colors.white),
+                              valueColor: AlwaysStoppedAnimation(
+                                AppColors.onPastelError,
+                              ),
                             ),
                           )
-                        : const Icon(Icons.delete, color: Colors.white),
+                        : const Icon(
+                            Icons.delete,
+                            color: AppColors.onPastelError,
+                          ),
                     label: const Text('Excluir'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
-                      foregroundColor: Colors.white,
+                      backgroundColor: AppColors.pastelError,
+                      foregroundColor: AppColors.onPastelError,
                     ),
                   )
                 else

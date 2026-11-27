@@ -146,24 +146,27 @@ class FinancasController {
     _transacoesSub = repository
         .watchTransacoes(usuarioId: user, contaIds: [])
         .listen((data) {
-      mobx.runInAction(() {
-        final firstDayOfMonth = DateTime(targetMonth.year, targetMonth.month);
-        final loadedTrans = data
-            .where(
-              (t) => t.dataCompetencia.isAfter(
-                firstDayOfMonth.subtract(const Duration(seconds: 1)),
-              ),
-            )
-            .toList();
-        final loadedPastTrans = data
-            .where((t) => t.dataCompetencia.isBefore(firstDayOfMonth))
-            .toList();
+          mobx.runInAction(() {
+            final firstDayOfMonth = DateTime(
+              targetMonth.year,
+              targetMonth.month,
+            );
+            final loadedTrans = data
+                .where(
+                  (t) => t.dataCompetencia.isAfter(
+                    firstDayOfMonth.subtract(const Duration(seconds: 1)),
+                  ),
+                )
+                .toList();
+            final loadedPastTrans = data
+                .where((t) => t.dataCompetencia.isBefore(firstDayOfMonth))
+                .toList();
 
-        _transacoesList.clear();
-        _transacoesList.addAll(loadedTrans);
-        _transacoesList.addAll(loadedPastTrans);
-      });
-    });
+            _transacoesList.clear();
+            _transacoesList.addAll(loadedTrans);
+            _transacoesList.addAll(loadedPastTrans);
+          });
+        });
   }
 
   final mobx.Observable<bool> _isSyncing = mobx.Observable<bool>(
@@ -272,7 +275,9 @@ class FinancasController {
           'synced_past_financas',
         );
         final bool isPastAlreadySynced =
-            !forceSync && pastSyncedSetting != null && _syncedMonths.contains('past');
+            !forceSync &&
+            pastSyncedSetting != null &&
+            _syncedMonths.contains('past');
 
         await repository.getTransacoes(
           usuarioId: user,
@@ -480,10 +485,103 @@ class FinancasController {
         orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
       );
       final String userContatoId = userContato.id;
+      final String effectiveUserContatoId = userContatoId.isNotEmpty
+          ? userContatoId
+          : '__self__';
+      final String effectivePagadorId =
+          (pagadorRecebedorId == null || pagadorRecebedorId.isEmpty)
+          ? effectiveUserContatoId
+          : pagadorRecebedorId;
+      final bool isUserPayer =
+          effectivePagadorId == userContatoId ||
+          effectivePagadorId == '__self__';
 
-      String? recId;
+      final double totalWeights = divisao.fold(
+        0.0,
+        (sum, item) => sum + ((item['peso'] as num?)?.toDouble() ?? 0.0),
+      );
+      final bool hasOtherContactsInDivisao = divisao.any((item) {
+        final String rContato = (item['contatoResponsavel'] as String?) ?? '';
+        final double rPeso = (item['peso'] as num?)?.toDouble() ?? 0.0;
+        return rContato.isNotEmpty &&
+            rContato != userContatoId &&
+            rContato != '__self__' &&
+            rPeso > 0;
+      });
+      final bool isDivisionFlow =
+          (tipo == 'despesa' || tipo == 'receita') &&
+          totalWeights > 0 &&
+          ((isUserPayer && hasOtherContactsInDivisao) ||
+              (!isUserPayer &&
+                  pagadorRecebedorId != null &&
+                  pagadorRecebedorId.isNotEmpty));
+
       final List<Map<String, dynamic>> ops = [];
+      final Map<String, double> accountDeltas = {};
+      void addAccountDelta(String? id, double delta) {
+        if (id == null || id.isEmpty || delta == 0.0) return;
+        accountDeltas[id] = (accountDeltas[id] ?? 0.0) + delta;
+      }
 
+      void applyConsolidationDelta(
+        String txTipo,
+        double txValor,
+        String? srcConta,
+        String? dstConta,
+      ) {
+        if (!consolidada) return;
+        if (txTipo == 'despesa' && srcConta != null) {
+          addAccountDelta(srcConta, -txValor);
+        } else if (txTipo == 'receita' && srcConta != null) {
+          addAccountDelta(srcConta, txValor);
+        } else if (txTipo == 'transferencia' &&
+            srcConta != null &&
+            dstConta != null) {
+          addAccountDelta(srcConta, -txValor);
+          addAccountDelta(dstConta, txValor);
+        }
+      }
+
+      void stageDivisionOps(String txRowId, List<Map<String, dynamic>> divs) {
+        for (final divItem in divs) {
+          final String rawContato =
+              (divItem['contatoResponsavel'] as String?) ?? '';
+          final String resolvedContato = rawContato == '__self__'
+              ? userContatoId
+              : rawContato;
+          if (resolvedContato.isEmpty) continue;
+          final double rPeso = (divItem['peso'] as num?)?.toDouble() ?? 1.0;
+          ops.add({
+            'action': 'create',
+            'databaseId': Core.databaseId,
+            'tableId': Core.tableDivisaoTransacoes,
+            'rowId': ID.unique(),
+            'data': {
+              'transacao': txRowId,
+              'contatoResponsavel': resolvedContato,
+              'peso': rPeso,
+            },
+          });
+        }
+      }
+
+      void stageSelfDivisionOp(String txRowId) {
+        if (userContatoId.isEmpty) return;
+        ops.add({
+          'action': 'create',
+          'databaseId': Core.databaseId,
+          'tableId': Core.tableDivisaoTransacoes,
+          'rowId': ID.unique(),
+          'data': {
+            'transacao': txRowId,
+            'contatoResponsavel': userContatoId,
+            'peso': 1.0,
+          },
+        });
+      }
+
+      final List<({String descricao, DateTime dataCompetencia})> entries;
+      DateTime? effectiveFimRecorrencia;
       if (recorrente) {
         final parcelas = RecorrenciaService.gerarParcelas(
           descricao: descricao,
@@ -495,287 +593,149 @@ class FinancasController {
           totalParcelas: totalParcelas,
           parcelaInicio: parcelaInicio,
         );
-
-        final DateTime? effectiveFimRecorrencia =
+        effectiveFimRecorrencia =
             fimRecorrencia ??
             (parcelas.isNotEmpty ? parcelas.last.dataCompetencia : null);
+        entries = parcelas
+            .map(
+              (p) =>
+                  (descricao: p.descricao, dataCompetencia: p.dataCompetencia),
+            )
+            .toList();
+      } else {
+        entries = [(descricao: descricao, dataCompetencia: dataCompetencia)];
+      }
 
-        recId = await repository.createRecorrenciaRow(
+      Future<String?> maybeCreateRecorrencia() async {
+        if (!recorrente) return null;
+        return await repository.createRecorrenciaRow(
           tipoRecorrencia: tipoRecorrencia,
           frequencia: frequencia,
           totalParcelas: recorrenciaIndeterminada ? null : totalParcelas,
           parcelaInicio: recorrenciaIndeterminada ? null : parcelaInicio,
           fimRecorrencia: effectiveFimRecorrencia,
         );
+      }
 
-        final Map<String, double> accountDeltas = {};
-        void addAccountDelta(String? id, double delta) {
-          if (id == null || id.isEmpty) return;
-          accountDeltas[id] = (accountDeltas[id] ?? 0.0) + delta;
-        }
+      if (isDivisionFlow && !isUserPayer) {
+        // Case B: Another contact paid/received; create only user's share ('Partilha: ...')
+        final userDiv = divisao.firstWhere(
+          (d) =>
+              d['contatoResponsavel'] == userContatoId ||
+              d['contatoResponsavel'] == '__self__',
+          orElse: () => {},
+        );
+        final double userWeight = userDiv.isNotEmpty
+            ? ((userDiv['peso'] as num?)?.toDouble() ?? 0.0)
+            : 0.0;
+        final double userShareValue = valor * (userWeight / totalWeights);
+        final String? refDevedor = tipo == 'receita'
+            ? pagadorRecebedorId
+            : null;
+        final String? refCredor = tipo == 'despesa' ? pagadorRecebedorId : null;
+        final String? recId = await maybeCreateRecorrencia();
 
-        for (final parcela in parcelas) {
+        for (final entry in entries) {
           final String tRowId = ID.unique();
-
-          // Stage transaction creation
           ops.add({
             'action': 'create',
             'databaseId': Core.databaseId,
             'tableId': Core.tableTransacoes,
             'rowId': tRowId,
             'data': {
-              'descricao': parcela.descricao,
+              'descricao': 'Partilha: ${entry.descricao}',
+              'valor': userShareValue,
+              'tipo': tipo,
+              'dataCompetencia': entry.dataCompetencia.toIso8601String(),
+              'conta': contaId,
+              'consolidada': consolidada,
+              'categoria': categoriaId,
+              'recorrencia': ?recId,
+              'devedorContato': refDevedor,
+              'credorContato': refCredor,
+            },
+          });
+          applyConsolidationDelta(tipo, userShareValue, contaId, null);
+          stageSelfDivisionOp(tRowId);
+        }
+      } else {
+        // Normal transaction OR Case A (user paid/received for third parties)
+        final String? recId = await maybeCreateRecorrencia();
+        for (final entry in entries) {
+          final String tRowId = ID.unique();
+          ops.add({
+            'action': 'create',
+            'databaseId': Core.databaseId,
+            'tableId': Core.tableTransacoes,
+            'rowId': tRowId,
+            'data': {
+              'descricao': entry.descricao,
               'valor': valor,
               'tipo': tipo,
-              'dataCompetencia': parcela.dataCompetencia.toIso8601String(),
+              'dataCompetencia': entry.dataCompetencia.toIso8601String(),
               'conta': contaId,
               'contaDestino': contaDestinoId,
               'consolidada': consolidada,
               'categoria': categoriaId,
-              'recorrencia': recId,
+              'recorrencia': ?recId,
               'devedorContato': devedorContatoId,
               'credorContato': credorContatoId,
             },
           });
+          applyConsolidationDelta(tipo, valor, contaId, contaDestinoId);
+          stageDivisionOps(tRowId, divisao);
+        }
 
-          // Accumulate account balance delta if consolidated
-          if (consolidada) {
-            if (tipo == 'despesa' && contaId != null) {
-              addAccountDelta(contaId, -valor);
-            } else if (tipo == 'receita' && contaId != null) {
-              addAccountDelta(contaId, valor);
-            } else if (tipo == 'transferencia' &&
-                contaId != null &&
-                contaDestinoId != null) {
-              addAccountDelta(contaId, -valor);
-              addAccountDelta(contaDestinoId, valor);
-            }
-          }
-
-          // Stage division creation
+        if (isDivisionFlow && isUserPayer) {
+          // Generate always-pending ('consolidada: false') refund transactions per external participant
           for (final divItem in divisao) {
-            final String rContato = divItem['contatoResponsavel'] as String;
-            final double rPeso = (divItem['peso'] as num).toDouble();
-            ops.add({
-              'action': 'create',
-              'databaseId': Core.databaseId,
-              'tableId': Core.tableDivisaoTransacoes,
-              'rowId': ID.unique(),
-              'data': {
-                'transacao': tRowId,
-                'contatoResponsavel': rContato,
-                'peso': rPeso,
-              },
-            });
-          }
-        }
-
-        for (final entry in accountDeltas.entries) {
-          if (entry.value != 0.0) {
-            await updateAccountBalance(entry.key, entry.value);
-          }
-        }
-      } else {
-        // Single non-recurrent transaction (normal flow)
-        final bool isDivision =
-            divisao.length > 1 &&
-            pagadorRecebedorId != null &&
-            (tipo == 'despesa' || tipo == 'receita');
-
-        if (isDivision) {
-          final double totalWeights = divisao.fold(
-            0.0,
-            (sum, item) => sum + (item['peso'] as num).toDouble(),
-          );
-
-          if (pagadorRecebedorId == userContatoId) {
-            // Case A: User paid/received.
-            // 1. Create main transaction for user (total amount)
-            final String tRowId = ID.unique();
-            ops.add({
-              'action': 'create',
-              'databaseId': Core.databaseId,
-              'tableId': Core.tableTransacoes,
-              'rowId': tRowId,
-              'data': {
-                'descricao': descricao,
-                'valor': valor,
-                'tipo': tipo,
-                'dataCompetencia': dataCompetencia.toIso8601String(),
-                'conta': contaId,
-                'contaDestino': contaDestinoId,
-                'consolidada': consolidada,
-                'categoria': categoriaId,
-                'devedorContato': devedorContatoId,
-                'credorContato': credorContatoId,
-              },
-            });
-
-            // Adjust balance for main transaction
-            if (consolidada) {
-              if (tipo == 'despesa' && contaId != null) {
-                await updateAccountBalance(contaId, -valor);
-              } else if (tipo == 'receita' && contaId != null) {
-                await updateAccountBalance(contaId, valor);
-              }
+            final String rContato =
+                (divItem['contatoResponsavel'] as String?) ?? '';
+            if (rContato.isEmpty ||
+                rContato == userContatoId ||
+                rContato == '__self__') {
+              continue;
             }
+            final double rPeso = (divItem['peso'] as num?)?.toDouble() ?? 0.0;
+            if (rPeso <= 0) continue;
 
-            // Create divisions
-            for (final divItem in divisao) {
-              final String rContato = divItem['contatoResponsavel'] as String;
-              final double rPeso = (divItem['peso'] as num).toDouble();
-              ops.add({
-                'action': 'create',
-                'databaseId': Core.databaseId,
-                'tableId': Core.tableDivisaoTransacoes,
-                'rowId': ID.unique(),
-                'data': {
-                  'transacao': tRowId,
-                  'contatoResponsavel': rContato,
-                  'peso': rPeso,
-                },
-              });
-            }
+            final double shareValue = valor * (rPeso / totalWeights);
+            final String refundType = tipo == 'despesa' ? 'receita' : 'despesa';
+            final String? refDevedor = refundType == 'receita'
+                ? rContato
+                : null;
+            final String? refCredor = refundType == 'despesa' ? rContato : null;
+            final String? refundRecId = await maybeCreateRecorrencia();
 
-            // 2. Create refund transactions from other contacts
-            for (final divItem in divisao) {
-              final String rContato = divItem['contatoResponsavel'] as String;
-              if (rContato == userContatoId) continue;
-              final double rPeso = (divItem['peso'] as num).toDouble();
-              final double shareValue = valor * (rPeso / totalWeights);
-
-              final String refundType = tipo == 'despesa'
-                  ? 'receita'
-                  : 'despesa';
-              final String? refDevedor = refundType == 'receita'
-                  ? rContato
-                  : null;
-              final String? refCredor = refundType == 'despesa'
-                  ? rContato
-                  : null;
-
+            for (final entry in entries) {
+              final String rRowId = ID.unique();
               ops.add({
                 'action': 'create',
                 'databaseId': Core.databaseId,
                 'tableId': Core.tableTransacoes,
-                'rowId': ID.unique(),
+                'rowId': rRowId,
                 'data': {
-                  'descricao': 'Reembolso: $descricao',
+                  'descricao': 'Reembolso: ${entry.descricao}',
                   'valor': shareValue,
                   'tipo': refundType,
-                  'dataCompetencia': dataCompetencia.toIso8601String(),
+                  'dataCompetencia': entry.dataCompetencia.toIso8601String(),
                   'conta': contaId,
-                  'consolidada': consolidada,
+                  'consolidada': false,
                   'categoria': categoriaId,
+                  'recorrencia': ?refundRecId,
                   'devedorContato': refDevedor,
                   'credorContato': refCredor,
                 },
               });
-
-              // Adjust balance for refund transaction
-              if (consolidada && contaId != null) {
-                if (refundType == 'despesa') {
-                  await updateAccountBalance(contaId, -shareValue);
-                } else {
-                  await updateAccountBalance(contaId, shareValue);
-                }
-              }
-            }
-          } else {
-            // Case B: Another contact paid/received.
-            final userDiv = divisao.firstWhere(
-              (d) => d['contatoResponsavel'] == userContatoId,
-              orElse: () => {},
-            );
-            final double userWeight = userDiv.isNotEmpty
-                ? (userDiv['peso'] as num).toDouble()
-                : 0.0;
-            final double userShareValue = valor * (userWeight / totalWeights);
-
-            final String? refDevedor = tipo == 'receita'
-                ? pagadorRecebedorId
-                : null;
-            final String? refCredor = tipo == 'despesa'
-                ? pagadorRecebedorId
-                : null;
-
-            ops.add({
-              'action': 'create',
-              'databaseId': Core.databaseId,
-              'tableId': Core.tableTransacoes,
-              'rowId': ID.unique(),
-              'data': {
-                'descricao': 'Partilha: $descricao',
-                'valor': userShareValue,
-                'tipo': tipo,
-                'dataCompetencia': dataCompetencia.toIso8601String(),
-                'conta': contaId,
-                'consolidada': consolidada,
-                'categoria': categoriaId,
-                'devedorContato': refDevedor,
-                'credorContato': refCredor,
-              },
-            });
-
-            // Adjust balance for user's share transaction
-            if (consolidada && contaId != null) {
-              if (tipo == 'despesa') {
-                await updateAccountBalance(contaId, -userShareValue);
-              } else if (tipo == 'receita') {
-                await updateAccountBalance(contaId, userShareValue);
-              }
+              stageSelfDivisionOp(rRowId);
             }
           }
-        } else {
-          // Normal single transaction (no division or single division)
-          final String tRowId = ID.unique();
-          ops.add({
-            'action': 'create',
-            'databaseId': Core.databaseId,
-            'tableId': Core.tableTransacoes,
-            'rowId': tRowId,
-            'data': {
-              'descricao': descricao,
-              'valor': valor,
-              'tipo': tipo,
-              'dataCompetencia': dataCompetencia.toIso8601String(),
-              'conta': contaId,
-              'contaDestino': contaDestinoId,
-              'consolidada': consolidada,
-              'categoria': categoriaId,
-              'devedorContato': devedorContatoId,
-              'credorContato': credorContatoId,
-            },
-          });
+        }
+      }
 
-          if (consolidada) {
-            if (tipo == 'despesa' && contaId != null) {
-              await updateAccountBalance(contaId, -valor);
-            } else if (tipo == 'receita' && contaId != null) {
-              await updateAccountBalance(contaId, valor);
-            } else if (tipo == 'transferencia' &&
-                contaId != null &&
-                contaDestinoId != null) {
-              await updateAccountBalance(contaId, -valor);
-              await updateAccountBalance(contaDestinoId, valor);
-            }
-          }
-
-          for (final divItem in divisao) {
-            final String rContato = divItem['contatoResponsavel'] as String;
-            final double rPeso = (divItem['peso'] as num).toDouble();
-            ops.add({
-              'action': 'create',
-              'databaseId': Core.databaseId,
-              'tableId': Core.tableDivisaoTransacoes,
-              'rowId': ID.unique(),
-              'data': {
-                'transacao': tRowId,
-                'contatoResponsavel': rContato,
-                'peso': rPeso,
-              },
-            });
-          }
+      for (final entry in accountDeltas.entries) {
+        if (entry.value != 0.0) {
+          await updateAccountBalance(entry.key, entry.value);
         }
       }
 
@@ -851,9 +811,8 @@ class FinancasController {
         updatedRecId = newRecId;
 
         String baseDesc = descricao;
-        final matchClean = RegExp(
-          r'^(.*?)\s*\(Parcela\s+\d+/\d+\)$',
-        ).firstMatch(descricao);
+        final matchClean = RegExp(r'^(.*?)\s*\(Parcela\s+\d+/\d+\)$')
+            .firstMatch(descricao);
         if (matchClean != null) {
           baseDesc = matchClean.group(1)!;
         }
@@ -863,8 +822,9 @@ class FinancasController {
             ? baseDesc
             : '$baseDesc (Parcela $startParcel/$totalParcelas)';
 
-        final int remainingParcels =
-            totalParcelas != null ? (totalParcelas - startParcel + 1) : 1;
+        final int remainingParcels = totalParcelas != null
+            ? (totalParcelas - startParcel + 1)
+            : 1;
         final int loopLimit = totalParcelas == null ? 24 : remainingParcels;
 
         for (int i = 2; i <= loopLimit; i++) {
@@ -940,9 +900,8 @@ class FinancasController {
           } else {
             updatedRecId = null;
             // Strip any suffix for single edited transaction split off from recurrence
-            final match = RegExp(
-              r'^(.*)\s\(Parcela\s\d+/\d+\)$',
-            ).firstMatch(descricao);
+            final match = RegExp(r'^(.*)\s\(Parcela\s\d+/\d+\)$')
+                .firstMatch(descricao);
             if (match != null) {
               newMainDesc = match.group(1)!;
             }
@@ -957,21 +916,20 @@ class FinancasController {
 
             // Rebuild description base without (Parcela X/Y)
             String baseDesc = descricao;
-            final matchDescClean = RegExp(
-              r'^(.*?)\s*\(Parcela\s+\d+/\d+\)$',
-            ).firstMatch(descricao);
+            final matchDescClean = RegExp(r'^(.*?)\s*\(Parcela\s+\d+/\d+\)$')
+                .firstMatch(descricao);
             if (matchDescClean != null) {
               baseDesc = matchDescClean.group(1)!;
             }
 
             // Detect current installment number
-            final matchOrigDesc = RegExp(
-              r'\(Parcela\s+(\d+)/(\d+)\)',
-            ).firstMatch(original.descricao);
+            final matchOrigDesc = RegExp(r'\(Parcela\s+(\d+)/(\d+)\)')
+                .firstMatch(original.descricao);
             final int? origParcelFromDesc = matchOrigDesc != null
                 ? int.tryParse(matchOrigDesc.group(1)!)
                 : null;
-            final int currentParcel = parcelaInicio ??
+            final int currentParcel =
+                parcelaInicio ??
                 origParcelFromDesc ??
                 originalRec.parcelaInicio ??
                 1;
@@ -981,16 +939,17 @@ class FinancasController {
             final int finalFreq = frequencia ?? originalRec.frequencia ?? 1;
 
             // Sort past and future transactions chronologically
-            final pastTrans = allRecTrans
-                .where(
-                  (t) =>
-                      t.id != original.id &&
-                      t.dataCompetencia.isBefore(original.dataCompetencia),
-                )
-                .toList()
-              ..sort(
-                (a, b) => a.dataCompetencia.compareTo(b.dataCompetencia),
-              );
+            final pastTrans =
+                allRecTrans
+                    .where(
+                      (t) =>
+                          t.id != original.id &&
+                          t.dataCompetencia.isBefore(original.dataCompetencia),
+                    )
+                    .toList()
+                  ..sort(
+                    (a, b) => a.dataCompetencia.compareTo(b.dataCompetencia),
+                  );
 
             final futureTrans = allRecTrans
                 .where(
@@ -1011,8 +970,9 @@ class FinancasController {
             if (totalParcelas != null) {
               neededFutureCount = (totalParcelas - currentParcel).clamp(0, 999);
             } else {
-              neededFutureCount =
-                  futureTrans.isNotEmpty ? futureTrans.length : 23;
+              neededFutureCount = futureTrans.isNotEmpty
+                  ? futureTrans.length
+                  : 23;
             }
 
             final DateTime newSeriesFimRecorrencia =
@@ -1257,17 +1217,15 @@ class FinancasController {
 
             // Rebuild base description
             String baseDesc = descricao;
-            final matchClean = RegExp(
-              r'^(.*?)\s*\(Parcela\s+\d+/\d+\)$',
-            ).firstMatch(descricao);
+            final matchClean = RegExp(r'^(.*?)\s*\(Parcela\s+\d+/\d+\)$')
+                .firstMatch(descricao);
             if (matchClean != null) {
               baseDesc = matchClean.group(1)!;
             }
 
             // Identify start parcel of the series
-            final matchFirst = RegExp(
-              r'\(Parcela\s+(\d+)/(\d+)\)',
-            ).firstMatch(allSeriesTrans.first.descricao);
+            final matchFirst = RegExp(r'\(Parcela\s+(\d+)/(\d+)\)')
+                .firstMatch(allSeriesTrans.first.descricao);
             final int? firstDescParcel = matchFirst != null
                 ? int.tryParse(matchFirst.group(1)!)
                 : null;
@@ -1295,11 +1253,14 @@ class FinancasController {
 
             final int neededTotalCount;
             if (totalParcelas != null) {
-              neededTotalCount =
-                  (totalParcelas - startParcel + 1).clamp(1, 999);
+              neededTotalCount = (totalParcelas - startParcel + 1).clamp(
+                1,
+                999,
+              );
             } else {
-              neededTotalCount =
-                  allSeriesTrans.isNotEmpty ? allSeriesTrans.length : 24;
+              neededTotalCount = allSeriesTrans.isNotEmpty
+                  ? allSeriesTrans.length
+                  : 24;
             }
 
             final int existingCount = allSeriesTrans.length;
@@ -1566,7 +1527,6 @@ class FinancasController {
         await repository.executeBatchOperations(ops);
       }
 
-
       await loadDocuments();
       return true;
     } catch (e) {
@@ -1767,10 +1727,16 @@ class FinancasController {
                     t.dataCompetencia.isAfter(transacao.dataCompetencia),
               )
               .toList();
-          remainingRecTrans = allRecTrans
-              .where((t) => t.dataCompetencia.isBefore(transacao.dataCompetencia))
-              .toList()
-            ..sort((a, b) => a.dataCompetencia.compareTo(b.dataCompetencia));
+          remainingRecTrans =
+              allRecTrans
+                  .where(
+                    (t) =>
+                        t.dataCompetencia.isBefore(transacao.dataCompetencia),
+                  )
+                  .toList()
+                ..sort(
+                  (a, b) => a.dataCompetencia.compareTo(b.dataCompetencia),
+                );
         }
       }
 

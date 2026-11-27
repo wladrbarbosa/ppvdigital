@@ -60,6 +60,7 @@ class MockLoginController extends LoginController {
       $createdAt: '',
       $updatedAt: '',
       userId: 'mock_user_id',
+      userName: 'Test User',
       expire: '',
       provider: 'email',
       providerUid: '',

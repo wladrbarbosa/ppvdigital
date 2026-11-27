@@ -236,6 +236,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
   double _calcularValorDivisao(TransacaoModel t, String activeUserId) {
     if (t.divisoes.isEmpty) return t.valor;
     final double totalPeso = t.divisoes.fold(0.0, (sum, div) => sum + div.peso);
+    if (totalPeso <= 0) return 0.0;
     final userDiv = t.divisoes.where((div) {
       final contact = Core.financasController.contatosList.firstWhere(
         (c) => c.id == div.contatoResponsavel,
@@ -246,6 +247,20 @@ class _FinancasLayoutState extends State<FinancasLayout>
     if (userDiv.isEmpty) return 0.0;
     final double userPeso = userDiv.fold(0.0, (sum, div) => sum + div.peso);
     return t.valor * (userPeso / totalPeso);
+  }
+
+  String _divisaoChipLabel(TransacaoModel t) {
+    if (t.divisoes.length == 1) {
+      final contact = Core.financasController.contatosList.firstWhere(
+        (c) => c.id == t.divisoes.first.contatoResponsavel,
+        orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
+      );
+      if (contact.nome.isNotEmpty) {
+        return '100% ${contact.nome}';
+      }
+      return 'Dividido (1)';
+    }
+    return 'Dividido (${t.divisoes.length})';
   }
 
   String _obterResumoFiltros() {
@@ -431,7 +446,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
                 _buildIndicatorChip(
                   context,
                   icon: Icons.pie_chart_outline,
-                  label: 'Dividido (${t.divisoes.length})',
+                  label: _divisaoChipLabel(t),
                   color: AppColors.textSecondaryLight,
                 ),
             ],
@@ -598,47 +613,55 @@ class _FinancasLayoutState extends State<FinancasLayout>
                   // Single-pass filter for division, account, category, type, and contact
                   final List<TransacaoModel> accountFilteredList = allTrans
                       .where((t) {
-                    if (_mostrarDivisoes &&
-                        !_participaComOutros(t, activeUser)) {
-                      return false;
-                    }
-                    if (_selectedContas.isNotEmpty) {
-                      if (t.tipo == 'transferencia') {
-                        final bool origemSel =
-                            t.conta != null &&
-                            _selectedContas.contains(t.conta!.id);
-                        final bool destinoSel =
-                            t.contaDestino != null &&
-                            _selectedContas.contains(t.contaDestino!.id);
-                        if (!origemSel && !destinoSel) return false;
-                      } else {
-                        if (t.conta == null ||
-                            !_selectedContas.contains(t.conta!.id)) {
+                        if (_mostrarDivisoes &&
+                            !_participaComOutros(t, activeUser)) {
                           return false;
                         }
-                      }
-                    }
-                    if (_selectedCategorias.isNotEmpty) {
-                      if (t.categoria == null ||
-                          !_selectedCategorias.contains(t.categoria!.id)) {
-                        return false;
-                      }
-                    }
-                    if (_selectedTipos.isNotEmpty &&
-                        !_selectedTipos.contains(t.tipo)) {
-                      return false;
-                    }
-                    if (_selectedContatos.isNotEmpty) {
-                      final bool isDevedor =
-                          t.devedorContato != null &&
-                          _selectedContatos.contains(t.devedorContato!.id);
-                      final bool isCredor =
-                          t.credorContato != null &&
-                          _selectedContatos.contains(t.credorContato!.id);
-                      if (!isDevedor && !isCredor) return false;
-                    }
-                    return true;
-                  }).toList();
+                        if (_selectedContas.isNotEmpty) {
+                          if (t.tipo == 'transferencia') {
+                            final bool origemSel =
+                                t.conta != null &&
+                                _selectedContas.contains(t.conta!.id);
+                            final bool destinoSel =
+                                t.contaDestino != null &&
+                                _selectedContas.contains(t.contaDestino!.id);
+                            if (!origemSel && !destinoSel) return false;
+                          } else {
+                            if (t.conta == null ||
+                                !_selectedContas.contains(t.conta!.id)) {
+                              return false;
+                            }
+                          }
+                        }
+                        if (_selectedCategorias.isNotEmpty) {
+                          if (t.categoria == null ||
+                              !_selectedCategorias.contains(t.categoria!.id)) {
+                            return false;
+                          }
+                        }
+                        if (_selectedTipos.isNotEmpty &&
+                            !_selectedTipos.contains(t.tipo)) {
+                          return false;
+                        }
+                        if (_selectedContatos.isNotEmpty) {
+                          final bool isDevedor =
+                              t.devedorContato != null &&
+                              _selectedContatos.contains(t.devedorContato!.id);
+                          final bool isCredor =
+                              t.credorContato != null &&
+                              _selectedContatos.contains(t.credorContato!.id);
+                          final bool isInDivisao = t.divisoes.any(
+                            (d) => _selectedContatos.contains(
+                              d.contatoResponsavel,
+                            ),
+                          );
+                          if (!isDevedor && !isCredor && !isInDivisao) {
+                            return false;
+                          }
+                        }
+                        return true;
+                      })
+                      .toList();
 
                   // Single-pass filter for consolidation status, month, and description query
                   final query = _descricaoQuery.trim().toLowerCase();

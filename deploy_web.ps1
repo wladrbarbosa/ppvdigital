@@ -33,64 +33,15 @@ Invoke-Expression "$flutterCmd clean"
 Write-Host "Executando: $flutterCmd pub get" -ForegroundColor Gray
 Invoke-Expression "$flutterCmd pub get"
 
-# 2. Compila o Flutter Web como WASM
-$buildArgs = "--wasm"
+# 2. Compila o Flutter Web como WASM com hash de conteúdo nos arquivos
+$buildArgs = "--wasm --web-content-hash"
 if (Test-Path ".env") {
     $buildArgs += " --dart-define-from-file=.env"
 }
 Write-Host "Executando: $flutterCmd build web $buildArgs" -ForegroundColor Gray
 Invoke-Expression "$flutterCmd build web $buildArgs"
 
-# 3. Processa arquivos de manifest de assets para compatibilidade total Web / Appwrite Sites
-Write-Host "Garantindo compatibilidade dos arquivos AssetManifest..." -ForegroundColor Gray
-$nodeScript = @'
-const fs = require("fs");
-const path = require("path");
-
-const buildWebDir = path.join(__dirname, "build/web");
-const assetsDir = path.join(buildWebDir, "assets");
-
-if (!fs.existsSync(assetsDir)) {
-  fs.mkdirSync(assetsDir, { recursive: true });
-}
-
-const syncManifests = (srcDir, dstDir) => {
-  if (fs.existsSync(srcDir)) {
-    const files = fs.readdirSync(srcDir);
-    files.forEach(file => {
-      if (file.startsWith("AssetManifest") || file.startsWith("FontManifest")) {
-        fs.copyFileSync(path.join(srcDir, file), path.join(dstDir, file));
-      }
-    });
-  }
-};
-
-syncManifests(assetsDir, buildWebDir);
-syncManifests(buildWebDir, assetsDir);
-
-const binJsonPath = path.join(assetsDir, "AssetManifest.bin.json");
-if (fs.existsSync(binJsonPath)) {
-  try {
-    const raw = fs.readFileSync(binJsonPath, "utf8");
-    const base64Str = JSON.parse(raw);
-    const buf = Buffer.from(base64Str, "base64");
-    const str = buf.toString("utf8");
-    const assetMatches = str.match(/(assets\/[^\x00-\x1F]+|packages\/[^\x00-\x1F]+)/g) || [];
-    const manifest = {};
-    assetMatches.forEach(a => {
-      manifest[a] = [a];
-    });
-    const jsonStr = JSON.stringify(manifest, null, 2);
-    fs.writeFileSync(path.join(assetsDir, "AssetManifest.json"), jsonStr);
-    fs.writeFileSync(path.join(buildWebDir, "AssetManifest.json"), jsonStr);
-  } catch (e) {
-    console.error("Erro ao gerar AssetManifest.json:", e);
-  }
-}
-'@
-node -e $nodeScript
-
-# 4. Verificação da Build
+# 3. Verificação da Build
 $buildDir = "build/web"
 
 if (-not (Test-Path $buildDir)) {

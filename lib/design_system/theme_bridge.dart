@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart' as flutter_material;
+import 'package:material_ui/material_ui.dart' as flutter_material;
 import 'package:material_ui/material_ui.dart' as m_ui;
 import 'package:ppvdigital/design_system/app_colors.dart';
 import 'package:syncfusion_flutter_core/theme.dart' as sf_theme;
