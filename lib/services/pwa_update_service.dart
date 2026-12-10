@@ -29,7 +29,7 @@ class PwaUpdateService {
     final bool shouldCloseClient = client == null;
     try {
       final cacheBustUrl = Uri.parse(
-        'version.json?t=${DateTime.now().millisecondsSinceEpoch}',
+        '/version.json?t=${DateTime.now().millisecondsSinceEpoch}',
       );
       final response = await httpClient.get(cacheBustUrl);
 

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
+import 'package:ppvdigital/routes.g.dart';
 import 'package:routefly/routefly.dart';
 
 Route routeBuilder(BuildContext context, RouteSettings settings) {
@@ -15,6 +16,7 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
     lastRoute = args['lastRoute'] as String?;
     editingItem = args['categoria'] as CategoriaTransacaoModel?;
   }
+  lastRoute ??= routePaths.capacitacao.financas;
 
   return DialogRoute(
     context: context,

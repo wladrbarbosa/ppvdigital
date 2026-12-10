@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ppvdigital/app/capacitacao/tarefas_habitos/categorias_controller.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/categorias_tarefas_habitos_model.dart';
+import 'package:ppvdigital/routes.g.dart';
 import 'package:routefly/routefly.dart';
 
 class CriarEditarCategoriaPage extends StatefulWidget {
@@ -25,6 +27,15 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
   String? _lastRoute;
 
   @override
+  void initState() {
+    super.initState();
+    if (Core.getIt.isRegistered<CategoriasController>() &&
+        Core.categoriasController.categoriasList.isEmpty) {
+      Core.categoriasController.loadDocuments();
+    }
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final args = ModalRoute.of(context)?.settings.arguments;
@@ -39,6 +50,7 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
         _parentCategoryId = _editingCategory!.pai;
       }
     }
+    _lastRoute ??= routePaths.capacitacao.tarefasHabitos.categorias;
   }
 
   @override

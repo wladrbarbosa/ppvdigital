@@ -4,9 +4,12 @@ import 'dart:convert';
 import 'package:appwrite/appwrite.dart';
 import 'package:appwrite/enums.dart';
 import 'package:appwrite/models.dart' hide Account;
+import 'package:flutter/foundation.dart';
 import 'package:mobx/mobx.dart' as mobx;
+import 'package:ppvdigital/app/routing/route_persistence_helper.dart';
 import 'package:ppvdigital/controllers/backup_controller.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/models/local/app_database.dart';
 import 'package:ppvdigital/routes.g.dart';
 import 'package:routefly/routefly.dart';
 
@@ -14,72 +17,118 @@ enum AuthStatus { uninitialized, authenticated, unauthenticated }
 
 class LoginController {
   // Constructor
-  LoginController() {
+  LoginController({this.customAccount}) {
     init();
     loadUser();
-    _status = mobx.ObservableStream<AuthStatus>(
-      _statusStreamController.stream,
-      name: 'status',
-    );
   }
 
-  late final StreamController<AuthStatus> _statusStreamController =
-      StreamController<AuthStatus>();
+  @visibleForTesting
+  final Account? customAccount;
+
+  final StreamController<AuthStatus> _statusStreamController =
+      StreamController<AuthStatus>.broadcast();
 
   late final Account account;
   final mobx.Observable<User?> _currentUser = mobx.Observable<User?>(
     null,
     name: 'currentUser',
   );
-  late final mobx.ObservableStream<AuthStatus> _status;
+  final mobx.Observable<AuthStatus> _authStatus = mobx.Observable<AuthStatus>(
+    AuthStatus.uninitialized,
+    name: 'authStatus',
+  );
+
+  Future<void>? _inFlightLoadUser;
+  String? _pendingRedirectRoute;
+  String? _activePostLoginTarget;
 
   // Getter methods
   User? get currentUser => _currentUser.value;
-  AuthStatus? get status => _status.value;
+  AuthStatus get status => _authStatus.value;
   String? get username => _currentUser.name;
   String? get email => _currentUser.value?.email;
   String? get userid => _currentUser.value?.$id;
+  String? get pendingRedirectRoute => _pendingRedirectRoute;
   StreamSubscription<AuthStatus>? statusSubscription;
 
+  void _setStatus(AuthStatus newStatus) {
+    mobx.runInAction(() {
+      _authStatus.value = newStatus;
+    });
+    if (!_statusStreamController.isClosed) {
+      _statusStreamController.add(newStatus);
+    }
+  }
+
   void addStatusListener(void Function(AuthStatus)? callback) {
-    statusSubscription = _status.listen(callback);
+    statusSubscription?.cancel();
+    statusSubscription = _statusStreamController.stream.listen(callback);
+    if (callback != null && _authStatus.value != AuthStatus.uninitialized) {
+      final currentStatus = _authStatus.value;
+      Future.microtask(() => callback(currentStatus));
+    }
   }
 
   void removeStatusListener(void Function(AuthStatus)? callback) {
     statusSubscription?.cancel();
+    statusSubscription = null;
+  }
+
+  void setPendingRedirectRoute(String? route) {
+    if (route == null || route.isEmpty) return;
+    final sanitized = RoutePersistenceHelper.sanitizeUri(Uri.parse(route));
+    if (!RoutePersistenceHelper.isEntryOrLoginRoute(sanitized.path)) {
+      _pendingRedirectRoute = sanitized.toString();
+    }
+  }
+
+  String consumePostLoginRoute() {
+    final target = _pendingRedirectRoute ?? routePaths.home;
+    _pendingRedirectRoute = null;
+    return target;
   }
 
   // Initialize the Appwrite client
   void init() {
-    account = Account(Core.client);
+    account = customAccount ?? Account(Core.client);
   }
 
-  Future<void> _handleUserAuthenticated(User user) async {
-    final cachedJson = await Core.database.getSetting('cached_user_json');
-    String? previousUserId;
-    if (cachedJson != null) {
+  Future<void> _handleUserAuthenticated(
+    User user, {
+    bool emitStatus = true,
+  }) async {
+    if (Core.getIt.isRegistered<AppDatabase>()) {
       try {
-        final prevUser = User.fromMap(
-          json.decode(cachedJson) as Map<String, dynamic>,
+        final cachedJson = await Core.database.getSetting('cached_user_json');
+        String? previousUserId;
+        if (cachedJson != null) {
+          try {
+            final prevUser = User.fromMap(
+              json.decode(cachedJson) as Map<String, dynamic>,
+            );
+            previousUserId = prevUser.$id;
+          } catch (_) {}
+        }
+
+        // If switching to a different user, clear all previous user data and reset controllers
+        if (previousUserId != null && previousUserId != user.$id) {
+          Core.resetAllControllers();
+          await Core.database.clearAllUserData();
+        }
+
+        await Core.database.setSetting(
+          'cached_user_json',
+          json.encode(user.toMap()),
         );
-        previousUserId = prevUser.$id;
       } catch (_) {}
     }
 
-    // If switching to a different user, clear all previous user data and reset controllers
-    if (previousUserId != null && previousUserId != user.$id) {
-      Core.resetAllControllers();
-      await Core.database.clearAllUserData();
-    }
-
-    await Core.database.setSetting(
-      'cached_user_json',
-      json.encode(user.toMap()),
-    );
     mobx.runInAction(() {
       _currentUser.value = user;
-      _statusStreamController.add(AuthStatus.authenticated);
     });
+    if (emitStatus) {
+      _setStatus(AuthStatus.authenticated);
+    }
 
     if (Core.getIt.isRegistered<BackupController>()) {
       Future.microtask(
@@ -88,28 +137,69 @@ class LoginController {
     }
   }
 
-  Future<void> loadUser() async {
+  Future<void> _validateRemoteSession(User cachedUser) async {
+    try {
+      final user = await account.get();
+      await _handleUserAuthenticated(
+        user,
+        emitStatus: user.$id != cachedUser.$id,
+      );
+    } on AppwriteException catch (e) {
+      if (e.code == 401) {
+        Core.resetAllControllers();
+        if (Core.getIt.isRegistered<AppDatabase>()) {
+          try {
+            await Core.database.clearAllUserData();
+          } catch (_) {}
+        }
+        mobx.runInAction(() {
+          _currentUser.value = null;
+        });
+        _setStatus(AuthStatus.unauthenticated);
+      }
+    } catch (_) {
+      // Offline or transient network error: preserve cached authenticated state.
+    }
+  }
+
+  Future<void> loadUser() {
+    return _inFlightLoadUser ??= _performLoadUser().whenComplete(() {
+      _inFlightLoadUser = null;
+    });
+  }
+
+  Future<void> _performLoadUser() async {
+    User? cachedUser;
+    if (Core.getIt.isRegistered<AppDatabase>()) {
+      try {
+        final cachedJson = await Core.database.getSetting('cached_user_json');
+        if (cachedJson != null && cachedJson.isNotEmpty) {
+          cachedUser = User.fromMap(
+            json.decode(cachedJson) as Map<String, dynamic>,
+          );
+        }
+      } catch (_) {
+        cachedUser = null;
+      }
+    }
+
+    if (cachedUser != null) {
+      mobx.runInAction(() {
+        _currentUser.value = cachedUser;
+      });
+      _setStatus(AuthStatus.authenticated);
+      unawaited(_validateRemoteSession(cachedUser));
+      return;
+    }
+
     try {
       final user = await account.get();
       await _handleUserAuthenticated(user);
-    } catch (e) {
-      final cachedJson = await Core.database.getSetting('cached_user_json');
-      if (cachedJson != null) {
-        try {
-          final user = User.fromMap(
-            json.decode(cachedJson) as Map<String, dynamic>,
-          );
-          mobx.runInAction(() {
-            _currentUser.value = user;
-            _statusStreamController.add(AuthStatus.authenticated);
-          });
-          return;
-        } catch (_) {}
-      }
+    } catch (_) {
       mobx.runInAction(() {
         _currentUser.value = null;
-        _statusStreamController.add(AuthStatus.unauthenticated);
       });
+      _setStatus(AuthStatus.unauthenticated);
     }
   }
 
@@ -165,12 +255,16 @@ class LoginController {
     try {
       await account.deleteSession(sessionId: 'current');
     } catch (_) {}
+    _pendingRedirectRoute = null;
+    _activePostLoginTarget = null;
     Core.resetAllControllers();
-    await Core.database.clearAllUserData();
+    if (Core.getIt.isRegistered<AppDatabase>()) {
+      await Core.database.clearAllUserData();
+    }
     mobx.runInAction(() {
       _currentUser.value = null;
-      _statusStreamController.add(AuthStatus.unauthenticated);
     });
+    _setStatus(AuthStatus.unauthenticated);
   }
 
   Future<Preferences> getUserPreferences() async {
@@ -181,19 +275,49 @@ class LoginController {
     return account.updatePrefs(prefs: {'bio': bio});
   }
 
-  void checkAuthentication(String currentUri) {
-    final prevRouteIsLoginOrRoot =
-        currentUri.compareTo(routePaths.login) == 0 ||
-        currentUri.compareTo(routePaths.path) == 0;
+  void checkAuthentication(
+    String currentUri, {
+    FutureOr<void> Function(String path)? navigate,
+  }) {
+    final nav = navigate ?? Routefly.navigate;
+    final sanitized = RoutePersistenceHelper.sanitizeUri(Uri.parse(currentUri));
+    final currentPath = sanitized.path;
 
-    if (_status.value != AuthStatus.authenticated &&
-        currentUri.compareTo(routePaths.login) != 0) {
-      Routefly.navigate(routePaths.login);
+    if (_authStatus.value == AuthStatus.uninitialized) {
+      return;
     }
 
-    if (_status.value == AuthStatus.authenticated) {
-      if (prevRouteIsLoginOrRoot) {
-        Routefly.navigate(routePaths.home);
+    if (_authStatus.value == AuthStatus.unauthenticated) {
+      _activePostLoginTarget = null;
+      if (currentPath != routePaths.login) {
+        if (currentPath != routePaths.path) {
+          setPendingRedirectRoute(sanitized.toString());
+        }
+        nav(routePaths.login);
+      }
+      return;
+    }
+
+    if (_authStatus.value == AuthStatus.authenticated) {
+      if (RoutePersistenceHelper.isEntryOrLoginRoute(currentPath)) {
+        if (_activePostLoginTarget != null) {
+          return;
+        }
+        final target = consumePostLoginRoute();
+        final result = nav(target);
+        if (result is Future) {
+          _activePostLoginTarget = target;
+          unawaited(
+            result.whenComplete(() {
+              if (_activePostLoginTarget == target) {
+                _activePostLoginTarget = null;
+              }
+            }),
+          );
+        }
+      } else {
+        _pendingRedirectRoute = null;
+        _activePostLoginTarget = null;
       }
     }
   }

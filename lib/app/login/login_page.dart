@@ -21,7 +21,8 @@ class _LoginPageState extends State<LoginPage> {
 
   final TextEditingController registerNameController = TextEditingController();
   final TextEditingController registerEmailController = TextEditingController();
-  final TextEditingController registerPasswordController = TextEditingController();
+  final TextEditingController registerPasswordController =
+      TextEditingController();
   final TextEditingController registerConfirmPasswordController =
       TextEditingController();
 
@@ -95,7 +96,10 @@ class _LoginPageState extends State<LoginPage> {
                           // Tab 1: Entrar
                           SingleChildScrollView(
                             clipBehavior: Clip.none,
-                            padding: const EdgeInsets.only(top: 12.0, bottom: 8.0),
+                            padding: const EdgeInsets.only(
+                              top: 12.0,
+                              bottom: 8.0,
+                            ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -125,8 +129,10 @@ class _LoginPageState extends State<LoginPage> {
                                         final messenger = ScaffoldMessenger.of(
                                           context,
                                         );
-                                        final email = emailController.text.trim();
-                                        final password = passwordController.text;
+                                        final email = emailController.text
+                                            .trim();
+                                        final password =
+                                            passwordController.text;
 
                                         if (email.isEmpty) {
                                           messenger.showSnackBar(
@@ -157,9 +163,16 @@ class _LoginPageState extends State<LoginPage> {
 
                                           if (Core.loginController.status ==
                                               AuthStatus.authenticated) {
-                                            Routefly.navigate(
-                                              routePaths.home,
-                                            );
+                                            String currentUri =
+                                                routePaths.login;
+                                            try {
+                                              currentUri = Routefly.currentUri
+                                                  .toString();
+                                            } catch (_) {}
+                                            Core.loginController
+                                                .checkAuthentication(
+                                                  currentUri,
+                                                );
                                           }
                                         } catch (e) {
                                           if (mounted) {
@@ -185,7 +198,10 @@ class _LoginPageState extends State<LoginPage> {
                           // Tab 2: Cadastrar
                           SingleChildScrollView(
                             clipBehavior: Clip.none,
-                            padding: const EdgeInsets.only(top: 12.0, bottom: 8.0),
+                            padding: const EdgeInsets.only(
+                              top: 12.0,
+                              bottom: 8.0,
+                            ),
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
@@ -236,10 +252,11 @@ class _LoginPageState extends State<LoginPage> {
                                         final messenger = ScaffoldMessenger.of(
                                           context,
                                         );
-                                        final name =
-                                            registerNameController.text.trim();
-                                        final email =
-                                            registerEmailController.text.trim();
+                                        final name = registerNameController.text
+                                            .trim();
+                                        final email = registerEmailController
+                                            .text
+                                            .trim();
                                         final password =
                                             registerPasswordController.text;
                                         final confirmPassword =
@@ -307,11 +324,7 @@ class _LoginPageState extends State<LoginPage> {
                                         }
 
                                         try {
-                                          await register(
-                                            email,
-                                            password,
-                                            name,
-                                          );
+                                          await register(email, password, name);
                                           if (mounted) {
                                             emailController.text = email;
                                             registerNameController.clear();
@@ -364,9 +377,7 @@ class _LoginPageState extends State<LoginPage> {
                             'Ao continuar, você concorda com os ',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
+                              color: Theme.of(context).colorScheme.onSurface
                                   .withValues(alpha: 0.7),
                             ),
                           ),
@@ -388,9 +399,7 @@ class _LoginPageState extends State<LoginPage> {
                             ' e a ',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
+                              color: Theme.of(context).colorScheme.onSurface
                                   .withValues(alpha: 0.7),
                             ),
                           ),
@@ -412,9 +421,7 @@ class _LoginPageState extends State<LoginPage> {
                             '.',
                             style: TextStyle(
                               fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurface
+                              color: Theme.of(context).colorScheme.onSurface
                                   .withValues(alpha: 0.7),
                             ),
                           ),

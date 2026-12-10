@@ -2,6 +2,7 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/models/tarefas_habitos_model.dart';
+import 'package:ppvdigital/routes.g.dart';
 import 'package:ppvdigital/util.dart';
 import 'package:routefly/routefly.dart';
 
@@ -45,6 +46,7 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
     lastRoute = args['lastRoute'] as String?;
     editingItem = args['tarefaHabito'] as TarefaHabitoModel?;
   }
+  lastRoute ??= routePaths.capacitacao.tarefasHabitos.dashboard;
 
   return DialogRoute(
     context: context,

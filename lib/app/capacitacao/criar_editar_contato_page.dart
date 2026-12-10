@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/models/contato_model.dart';
+import 'package:ppvdigital/routes.g.dart';
 import 'package:routefly/routefly.dart';
 
 Route routeBuilder(BuildContext context, RouteSettings settings) {
@@ -14,6 +15,7 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
     lastRoute = args['lastRoute'] as String?;
     editingItem = args['contato'] as ContatoModel?;
   }
+  lastRoute ??= routePaths.capacitacao.financas;
 
   return DialogRoute(
     context: context,

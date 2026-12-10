@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/models/conta_model.dart';
+import 'package:ppvdigital/routes.g.dart';
 import 'package:ppvdigital/util.dart';
 import 'package:routefly/routefly.dart';
 
@@ -15,6 +16,7 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
     lastRoute = args['lastRoute'] as String?;
     editingItem = args['conta'] as ContaModel?;
   }
+  lastRoute ??= routePaths.capacitacao.financas;
 
   return DialogRoute(
     context: context,

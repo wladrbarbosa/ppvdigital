@@ -89,7 +89,10 @@ class TarefasPageState extends State<TarefasPage>
 
   @override
   void dispose() {
-    tabController?.removeListener(tabListening);
+    final ctrl = tabController;
+    tabController = null;
+    ctrl?.removeListener(tabListening);
+    ctrl?.dispose();
     super.dispose();
   }
 

@@ -25,7 +25,7 @@ class LegalViewerDialog extends StatelessWidget {
       builder: (_) => const LegalViewerDialog(
         title: 'Política de Privacidade',
         subtitle: 'Conformidade LGPD, Google Play & Escopo Google Drive',
-        webUrl: 'privacidade.html',
+        webUrl: '/privacidade.html',
         sections: _privacyPolicySections,
       ),
     );
@@ -38,7 +38,7 @@ class LegalViewerDialog extends StatelessWidget {
       builder: (_) => const LegalViewerDialog(
         title: 'Termos de Serviço',
         subtitle: 'Condições gerais, uso da plataforma e propriedade de dados',
-        webUrl: 'termos.html',
+        webUrl: '/termos.html',
         sections: _termsOfServiceSections,
       ),
     );
@@ -47,10 +47,7 @@ class LegalViewerDialog extends StatelessWidget {
   Future<void> _openInBrowser(BuildContext context) async {
     try {
       final uri = Uri.parse(webUrl);
-      final launched = await launchUrl(
-        uri,
-        webOnlyWindowName: '_blank',
-      );
+      final launched = await launchUrl(uri, webOnlyWindowName: '_blank');
       if (!launched && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(

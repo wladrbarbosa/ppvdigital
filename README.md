@@ -30,7 +30,7 @@ A aplicação adota uma arquitetura reativa, offline-first e modularizada por co
 - **Serverless Functions**: Função Go 1.26 (`functions/process_recurrent_transactions`) para processamento automatizado de transações recorrentes indeterminadas. Implementa **esteira móvel de 24 ocorrências futuras** com **autocura de lacunas** para qualquer periodicidade (`dia`, `semana`, `quinzenal`, `mês`, `ano`), e **filtro de alta performance em memória ($O(1)$)** via checkpoint na coluna `fimRecorrencia` para dispensar consultas adicionais ao banco em execuções rotineiras.
 - **Arquitetura Híbrida de Sincronização**: Combinação de mutações REST API, canal Realtime Pub/Sub WebSocket para atualizações ativas, e **Delta Sync com Projeção Leve de IDs** (`Query.select(['$id'])`) para reconciliação de exclusões sem consumo desnecessário de tráfego de rede ao retomar o foco (`AppLifecycleState.resumed`).
 - **Domínio e Tipagem Forte**: Enums tipados do Dart 3 (`TipoTransacao`, `TipoItem`, `TipoHabito`, `TipoRecorrencia`) e desacoplamento de regras puras com `RecorrenciaService` via *switch expressions*.
-- **Roteamento Baseado em Arquivos**: [Routefly](https://github.com/wladrbarbosa/routefly) para navegação declarativa baseada na estrutura do sistema de arquivos.
+- **Roteamento Baseado em Arquivos**: [Routefly](https://github.com/wladrbarbosa/routefly) para navegação declarativa baseada na estrutura do sistema de arquivos com `PathUrlStrategy`, resolução WASM-safe de URL via `RoutePersistenceHelper` (`Uri.base` / `defaultRouteName`), guarda de autenticação com `pendingRedirectRoute` pós-login e caminhos raiz-relativos para assets web (`/sqlite3.wasm`, `/drift_worker.js`, `/version.json`).
 - **Visualização de Dados**: `fl_chart`, `timeline_tile`, `flutter_animation_progress_bar` e `syncfusion_flutter_calendar`.
 
 ---
@@ -246,6 +246,9 @@ fvm flutter test
 - `test/unit/controllers/backup_controller_test.dart`: Testes unitários do `BackupController` (gerenciamento de estado com observables manuais MobX, verificação de 24h e integração de backup/restauração manual e Drive).
 - `test/widget/backup_restore_dialog_test.dart`: Testes de widget dos diálogos `BackupRestoreDialog` (progresso em tempo real, confirmação detalhada de registros e listagem/seleção de backups do Drive).
 - `functions/process_recurrent_transactions/main_test.go`: Testes unitários da função Serverless Go (parsing de datas ISO, incremento de intervalos de recorrência e autocura de esteira de 24 ocorrências).
+- `test/unit/routing/route_persistence_helper_test.dart`: Testes unitários do `RoutePersistenceHelper` (resolução inicial em Web WASM/JS e não-Web, sanitização de URLs e parâmetros transitórios, e fallbacks de rotas modais).
+- `test/unit/login/login_route_persistence_test.dart`: Testes unitários do `LoginController` (guardas de rota, captura/consumo de `pendingRedirectRoute`, hidratação cache-first e revalidação de sessão).
+- `test/widget/auth_builder_route_persistence_test.dart`: Teste de widget integrando `RootAppWidget`, `AuthBuilder` e `LoginController` para preservação de rota profunda em refreshes e redirecionamento pós-login.
 - `test/widget_test.dart`: Teste de fumaça de instanciação de widgets.
 
 ---
@@ -300,6 +303,9 @@ O projeto inclui scripts automatizados de deploy em PowerShell e Bash para compi
 
 - Os entrypoints compilados (`main.dart.<hash>.wasm`, `main.dart.<hash>.mjs`, `main.dart.<hash>.js`) e os assets em `assets/` recebem hash de conteúdo, permitindo cache longo (`Cache-Control: public, max-age=31536000, immutable`) no Nginx para arquivos com hash e revalidação (`Cache-Control: no-cache, must-revalidate`) para `index.html`, `flutter_bootstrap.js`, `version.json`, `drift_worker.js` e `sqlite3.wasm`.
 - O script Bash realiza upload preferencialmente via `rsync --delete-after` para remover artefatos com hashes obsoletos após cada deploy.
+- **Fallback de SPA no Servidor Web (obrigatório para `PathUrlStrategy` em refreshes diretos de rotas profundas)**:
+  - **Nginx**: `try_files $uri $uri/ /index.html;`
+  - **Apache (`.htaccess`)**: `RewriteCond %{REQUEST_FILENAME} !-f` + `RewriteCond %{REQUEST_FILENAME} !-d` + `RewriteRule ^ /index.html [L]`
 
 - **Linux / macOS**:
   ```bash

@@ -5,6 +5,7 @@ import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
+import 'package:ppvdigital/routes.g.dart';
 import 'package:ppvdigital/util.dart';
 import 'package:routefly/routefly.dart';
 
@@ -23,6 +24,7 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
     lastRoute = args['lastRoute'] as String?;
     editingItem = args['transacao'] as TransacaoModel?;
   }
+  lastRoute ??= routePaths.capacitacao.financas;
 
   return DialogRoute(
     context: context,
@@ -105,6 +107,13 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
   @override
   void initState() {
     super.initState();
+
+    if (Core.getIt.isRegistered<FinancasController>() &&
+        Core.financasController.contasList.isEmpty &&
+        Core.financasController.contatosList.isEmpty &&
+        Core.financasController.categoriasList.isEmpty) {
+      Core.financasController.loadDocuments();
+    }
 
     if (widget.editingItem == null &&
         FinancasController.defaultDataCompetencia != null) {

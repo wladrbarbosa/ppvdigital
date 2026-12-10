@@ -246,20 +246,48 @@ class AppDatabase extends _$AppDatabase {
         }
         if (from < 6) {
           try {
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_competencia ON transacaos (data_competencia);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_conta ON transacaos (conta_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_conta_destino ON transacaos (conta_destino_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_categoria ON transacaos (categoria_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_tarefas_habitos (usuario);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_historico_tarefa ON historico_tarefas_habitos (tarefa_habito_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_historico_created ON historico_tarefas_habitos (created_at);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_tarefa_usuario ON tarefa_habitos (usuario);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_tarefa_tipo ON tarefa_habitos (tipo);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_tarefa_arquivado ON tarefa_habitos (arquivado);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_contas_user ON contas (user_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_contatos_owner ON contatos (owner_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_contatos_user ON contatos (user_id);');
-            await customStatement('CREATE INDEX IF NOT EXISTS idx_categoria_transacoes_user ON categoria_transacoes (user_id);');
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_transacao_competencia ON transacaos (data_competencia);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_transacao_conta ON transacaos (conta_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_transacao_conta_destino ON transacaos (conta_destino_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_transacao_categoria ON transacaos (categoria_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_tarefas_habitos (usuario);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_historico_tarefa ON historico_tarefas_habitos (tarefa_habito_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_historico_created ON historico_tarefas_habitos (created_at);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_tarefa_usuario ON tarefa_habitos (usuario);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_tarefa_tipo ON tarefa_habitos (tipo);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_tarefa_arquivado ON tarefa_habitos (arquivado);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_contas_user ON contas (user_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_contatos_owner ON contatos (owner_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_contatos_user ON contatos (user_id);',
+            );
+            await customStatement(
+              'CREATE INDEX IF NOT EXISTS idx_categoria_transacoes_user ON categoria_transacoes (user_id);',
+            );
           } catch (e) {
             log('Migration error creating indices: $e');
           }
@@ -277,20 +305,48 @@ class AppDatabase extends _$AppDatabase {
           );
         } catch (_) {}
         try {
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_competencia ON transacaos (data_competencia);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_conta ON transacaos (conta_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_conta_destino ON transacaos (conta_destino_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_transacao_categoria ON transacaos (categoria_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_tarefas_habitos (usuario);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_historico_tarefa ON historico_tarefas_habitos (tarefa_habito_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_historico_created ON historico_tarefas_habitos (created_at);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_tarefa_usuario ON tarefa_habitos (usuario);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_tarefa_tipo ON tarefa_habitos (tipo);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_tarefa_arquivado ON tarefa_habitos (arquivado);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_contas_user ON contas (user_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_contatos_owner ON contatos (owner_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_contatos_user ON contatos (user_id);');
-          await customStatement('CREATE INDEX IF NOT EXISTS idx_categoria_transacoes_user ON categoria_transacoes (user_id);');
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transacao_competencia ON transacaos (data_competencia);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transacao_conta ON transacaos (conta_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transacao_conta_destino ON transacaos (conta_destino_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transacao_categoria ON transacaos (categoria_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_tarefas_habitos (usuario);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_historico_tarefa ON historico_tarefas_habitos (tarefa_habito_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_historico_created ON historico_tarefas_habitos (created_at);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_tarefa_usuario ON tarefa_habitos (usuario);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_tarefa_tipo ON tarefa_habitos (tipo);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_tarefa_arquivado ON tarefa_habitos (arquivado);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_contas_user ON contas (user_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_contatos_owner ON contatos (owner_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_contatos_user ON contatos (user_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_categoria_transacoes_user ON categoria_transacoes (user_id);',
+          );
         } catch (_) {}
       },
     );
@@ -309,9 +365,8 @@ class AppDatabase extends _$AppDatabase {
       final updateQuery = update(appSettings)..where((s) => s.key.equals(key));
       await updateQuery.write(AppSettingsCompanion(value: Value(value)));
     } else {
-      await into(appSettings).insert(
-        AppSettingsCompanion.insert(key: key, value: value),
-      );
+      await into(appSettings)
+          .insert(AppSettingsCompanion.insert(key: key, value: value));
     }
   }
 
@@ -328,9 +383,13 @@ class AppDatabase extends _$AppDatabase {
       await delete(categoriaTransacoes).go();
       await delete(tarefaHabitos).go();
       await delete(historicoTarefasHabitos).go();
-      await (delete(appSettings)
-            ..where((s) => s.key.isNotIn(
-                const ['theme_mode', 'theme_palette', 'google_client_id'])))
+      await (delete(appSettings)..where(
+            (s) => s.key.isNotIn(const [
+              'theme_mode',
+              'theme_palette',
+              'google_client_id',
+            ]),
+          ))
           .go();
     });
   }
@@ -339,8 +398,8 @@ class AppDatabase extends _$AppDatabase {
     return driftDatabase(
       name: 'ppv_digital_db',
       web: DriftWebOptions(
-        sqlite3Wasm: Uri.parse('sqlite3.wasm'),
-        driftWorker: Uri.parse('drift_worker.js'),
+        sqlite3Wasm: Uri.parse('/sqlite3.wasm'),
+        driftWorker: Uri.parse('/drift_worker.js'),
       ),
     );
   }

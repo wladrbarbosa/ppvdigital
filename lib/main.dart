@@ -12,10 +12,9 @@ import 'package:ppvdigital/root_app_widget.dart';
 import 'package:ppvdigital/timezone_helper.dart';
 
 void main() async {
+  setUrlStrategy(PathUrlStrategy());
   WidgetsFlutterBinding.ensureInitialized();
   await configureTimeZones();
-
-  setUrlStrategy(PathUrlStrategy());
   if (kDebugMode) {
     mainContext.config = ReactiveConfig(isSpyEnabled: true);
     mainContext.spy((event) {

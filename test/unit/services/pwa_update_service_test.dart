@@ -41,7 +41,7 @@ void main() {
       );
 
       expect(result, isTrue);
-      expect(requestedUri?.path, 'version.json');
+      expect(requestedUri?.path, '/version.json');
       expect(requestedUri?.queryParameters.containsKey('t'), isTrue);
     });
 
