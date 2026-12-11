@@ -203,22 +203,43 @@ class TarefaHabitoCardWidget extends StatelessWidget {
                                   horizontal: 6.0,
                                   vertical: 2.0,
                                 ),
-                                decoration: BoxDecoration(
-                                  color: categoria.cor.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(6.0),
-                                  border: Border.all(
-                                    color: categoria.cor.withValues(alpha: 0.5),
+                                  decoration: BoxDecoration(
+                                    color: categoria.cor.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(6.0),
+                                    border: Border.all(
+                                      color: categoria.cor.withValues(alpha: 0.5),
+                                    ),
                                   ),
+                                  child: (categoria.icone != null &&
+                                          AppIcons.contains(categoria.icone))
+                                      ? Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              AppIcons.resolve(categoria.icone),
+                                              size: 11.0,
+                                              color: categoria.cor,
+                                            ),
+                                            const SizedBox(width: AppSpacing.xs),
+                                            Text(
+                                              categoria.nome,
+                                              style: TextStyle(
+                                                fontSize: 10.0,
+                                                fontWeight: FontWeight.bold,
+                                                color: categoria.cor,
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      : Text(
+                                          categoria.nome,
+                                          style: TextStyle(
+                                            fontSize: 10.0,
+                                            fontWeight: FontWeight.bold,
+                                            color: categoria.cor,
+                                          ),
+                                        ),
                                 ),
-                                child: Text(
-                                  categoria.nome,
-                                  style: TextStyle(
-                                    fontSize: 10.0,
-                                    fontWeight: FontWeight.bold,
-                                    color: categoria.cor,
-                                  ),
-                                ),
-                              ),
                             ],
                           ),
                         ],

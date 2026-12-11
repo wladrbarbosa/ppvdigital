@@ -11,6 +11,8 @@ library;
 
 export 'app_colors.dart';
 export 'app_decorations.dart';
+export 'app_icon_picker.dart';
+export 'app_icons.dart';
 export 'app_radius.dart';
 export 'app_shadows.dart';
 export 'app_spacing.dart';

@@ -68,25 +68,12 @@ class _CriarEditarCategoriaTransacaoPageState
 
   final List<Color> _presetColors = AppColors.customizablePastelColors;
 
-  final Map<String, IconData> _presetIcons = {
-    'monetization_on': Icons.monetization_on,
-    'shopping_cart': Icons.shopping_cart,
-    'restaurant': Icons.restaurant,
-    'directions_car': Icons.directions_car,
-    'home': Icons.home,
-    'medical_services': Icons.medical_services,
-    'school': Icons.school,
-    'work': Icons.work,
-    'account_balance': Icons.account_balance,
-    'category': Icons.category,
-  };
-
   @override
   void initState() {
     super.initState();
     if (widget.editingItem != null) {
       _nomeController.text = widget.editingItem!.name;
-      _selectedColor = widget.editingItem!.cor ?? Colors.blue;
+      _selectedColor = widget.editingItem!.cor ?? AppColors.primaryLight;
       _selectedIcon = widget.editingItem!.icone ?? 'monetization_on';
     }
   }
@@ -158,7 +145,10 @@ class _CriarEditarCategoriaTransacaoPageState
           ),
           TextButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Excluir', style: TextStyle(color: Colors.red)),
+            child: const Text(
+              'Excluir',
+              style: TextStyle(color: AppColors.pastelError),
+            ),
           ),
         ],
       ),
@@ -296,48 +286,20 @@ class _CriarEditarCategoriaTransacaoPageState
                 );
               }).toList(),
             ),
-            const SizedBox(height: 20),
-            const Text(
-              'Escolha um Ícone',
-              style: TextStyle(fontWeight: FontWeight.w500),
+            const SizedBox(height: AppSpacing.mdLg),
+            CategoryIconSelector(
+              selectedIcon: _selectedIcon,
+              accentColor: _selectedColor,
+              featuredIcons: AppIcons.featuredFinanceIcons,
+              onIconSelected: (icon) {
+                if (icon != null) {
+                  setState(() {
+                    _selectedIcon = icon;
+                  });
+                }
+              },
             ),
-            const SizedBox(height: 8),
-            GridView.count(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              crossAxisCount: 5,
-              mainAxisSpacing: 8,
-              crossAxisSpacing: 8,
-              children: _presetIcons.entries.map((entry) {
-                final String iconName = entry.key;
-                final IconData iconData = entry.value;
-                final bool isSelected = _selectedIcon == iconName;
-
-                return GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _selectedIcon = iconName;
-                    });
-                  },
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? _selectedColor.withValues(alpha: 0.2)
-                          : Colors.grey.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: isSelected
-                          ? Border.all(color: _selectedColor, width: 2)
-                          : null,
-                    ),
-                    child: Icon(
-                      iconData,
-                      color: isSelected ? _selectedColor : Colors.grey[700],
-                    ),
-                  ),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 24),
+            const SizedBox(height: AppSpacing.lg),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -350,14 +312,19 @@ class _CriarEditarCategoriaTransacaoPageState
                             height: 20,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              valueColor: AlwaysStoppedAnimation(Colors.white),
+                              valueColor: AlwaysStoppedAnimation(
+                                AppColors.onPastelErrorContainer,
+                              ),
                             ),
                           )
-                        : const Icon(Icons.delete, color: Colors.white),
+                        : const Icon(
+                            Icons.delete,
+                            color: AppColors.onPastelErrorContainer,
+                          ),
                     label: const Text('Excluir'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
-                      foregroundColor: Colors.white,
+                      backgroundColor: AppColors.pastelErrorContainer,
+                      foregroundColor: AppColors.onPastelErrorContainer,
                     ),
                   )
                 else

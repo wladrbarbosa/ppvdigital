@@ -92,19 +92,6 @@ class _FinancasLayoutState extends State<FinancasLayout>
   late final TabController _tabController;
   final ScrollController _transacoesScrollController = ScrollController();
 
-  final Map<String, IconData> _presetIcons = {
-    'monetization_on': Icons.monetization_on,
-    'shopping_cart': Icons.shopping_cart,
-    'restaurant': Icons.restaurant,
-    'directions_car': Icons.directions_car,
-    'home': Icons.home,
-    'medical_services': Icons.medical_services,
-    'school': Icons.school,
-    'work': Icons.work,
-    'account_balance': Icons.account_balance,
-    'category': Icons.category,
-  };
-
   @override
   void initState() {
     super.initState();
@@ -363,8 +350,10 @@ class _FinancasLayoutState extends State<FinancasLayout>
               ? AppColors.pastelInfo
               : AppColors.pastelError);
 
-    final IconData catIcon =
-        _presetIcons[t.categoria?.icone] ?? Icons.monetization_on;
+    final IconData catIcon = AppIcons.resolve(
+      t.categoria?.icone,
+      fallback: Icons.monetization_on,
+    );
 
     return ListTile(
       onTap: () {
@@ -1000,8 +989,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
                     itemCount: categories.length,
                     itemBuilder: (context, index) {
                       final cat = categories[index];
-                      final IconData icon =
-                          _presetIcons[cat.icone] ?? Icons.category;
+                      final IconData icon = AppIcons.resolve(cat.icone);
 
                       return Card(
                         elevation: 1,
@@ -1035,10 +1023,12 @@ class _FinancasLayoutState extends State<FinancasLayout>
                                 CircleAvatar(
                                   backgroundColor:
                                       cat.cor?.withValues(alpha: 0.15) ??
-                                      Colors.blue.withValues(alpha: 0.15),
+                                      AppColors.primaryLight.withValues(
+                                        alpha: 0.15,
+                                      ),
                                   child: Icon(
                                     icon,
-                                    color: cat.cor ?? Colors.blue,
+                                    color: cat.cor ?? AppColors.primaryLight,
                                   ),
                                 ),
                                 const SizedBox(height: 8),
@@ -1774,15 +1764,11 @@ class _FinancasLayoutState extends State<FinancasLayout>
                         return CheckboxListTile(
                           title: Row(
                             children: [
-                              if (cat.icone != null &&
-                                  _presetIcons.containsKey(cat.icone))
-                                Icon(
-                                  _presetIcons[cat.icone],
-                                  color: cat.cor,
-                                  size: 18,
-                                )
-                              else
-                                Icon(Icons.category, color: cat.cor, size: 18),
+                              Icon(
+                                AppIcons.resolve(cat.icone),
+                                color: cat.cor,
+                                size: 18,
+                              ),
                               const SizedBox(width: 8),
                               Text(cat.name),
                             ],

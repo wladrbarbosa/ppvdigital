@@ -91,19 +91,6 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
   final List<Map<String, dynamic>> _divisoes = [];
   String? _pagadorRecebedorId;
 
-  final Map<String, IconData> _presetIcons = {
-    'monetization_on': Icons.monetization_on,
-    'shopping_cart': Icons.shopping_cart,
-    'restaurant': Icons.restaurant,
-    'directions_car': Icons.directions_car,
-    'home': Icons.home,
-    'medical_services': Icons.medical_services,
-    'school': Icons.school,
-    'work': Icons.work,
-    'account_balance': Icons.account_balance,
-    'category': Icons.category,
-  };
-
   @override
   void initState() {
     super.initState();
@@ -1408,8 +1395,7 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                   items: [
                     const DropdownMenuItem<String>(child: Text('Nenhuma')),
                     ...categories.map((cat) {
-                      final IconData icon =
-                          _presetIcons[cat.icone] ?? Icons.category;
+                      final IconData icon = AppIcons.resolve(cat.icone);
                       return DropdownMenuItem(
                         value: cat.id,
                         child: Row(

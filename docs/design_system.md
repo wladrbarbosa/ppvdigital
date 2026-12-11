@@ -166,13 +166,23 @@ Container(
 
 ---
 
+### 3.6. Catálogo Completo de Ícones (`AppIcons`, `CategoryIconSelector`, `AppIconPickerDialog`)
+
+Disponibiliza os **8.825 ícones oficiais do Material Icons** (`package:material_ui/material_ui.dart`) em todos os 4 estilos visuais (`Padrão`, `Contorno`, `Arredondado`, `Afiado`), gerados em `lib/design_system/material_icons_catalog.g.dart` via `tool/generate_material_icons_catalog.py`:
+
+- **`AppIcons.resolve(name, fallback: Icons.category)`**: resolve qualquer identificador salvo (ex.: `'rocket_launch_rounded'`) para o `IconData` correspondente com fallback seguro.
+- **`AppIcons.search(query: ..., style: ...)`**: pesquisa por palavras-chave em inglês ou português (com normalização de acentos e sinônimos PT-BR como `saúde`, `mercado`, `cartão`, `viagem`) e filtragem por estilo (`AppIconStyle`).
+- **`CategoryIconSelector` & `AppIconPickerDialog`**: componentes reutilizáveis estilizados com `AppColors`, `AppSpacing` e `AppRadius` para exibir sugestões em destaque e abrir o seletor pesquisável completo nos cadastros de categorias financeiras e de tarefas/hábitos.
+
+---
+
 ## 4. Regras de Governança para Desenvolvedores e Agentes
 
 > [!IMPORTANT]
 > **REQUISITO MANDATÓRIO DE GOVERNANÇA**:
 > Qualquer desenvolvedor ou agente de inteligência artificial que criar ou alterar telas, widgets ou elementos de UI **DEVE OBRIGATORIAMENTE**:
 > 1. Consultar este documento (`docs/design_system.md`).
-> 2. Utilizar exclusivamente os tokens de `lib/design_system/design_system.dart` (`AppColors`, `AppSpacing`, `AppRadius`, `AppShadows`, `AppDecorations`, `AppTypography`) ou estilos derivados de `Theme.of(context)`.
+> 2. Utilizar exclusivamente os tokens de `lib/design_system/design_system.dart` (`AppColors`, `AppSpacing`, `AppRadius`, `AppShadows`, `AppDecorations`, `AppTypography`, `AppIcons`) ou estilos derivados de `Theme.of(context)`.
 > 3. **Nunca** utilizar cores duras avulsas como `Colors.red`, `Colors.amber`, `Colors.deepPurple`, `Colors.blue` ou hexadecimais arbitrários inline.
 > 4. Quando uma tela permitir ao usuário escolher cores (ex.: categorias, tarefas, hábitos, contas), utilizar a paleta oficial `AppColors.customizablePastelColors`.
 > 5. Para botões, inputs, diálogos e cartões, priorizar os temas globais já integrados ao `MaterialTheme` em `lib/theme.dart`.

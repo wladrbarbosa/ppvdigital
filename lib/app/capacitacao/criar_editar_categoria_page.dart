@@ -19,7 +19,9 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
   final _nomeController = TextEditingController();
 
   Color _selectedColor = AppColors.primaryLight;
+  String? _selectedIcon = 'category';
   String? _parentCategoryId;
+  bool _initializedFromArgs = false;
 
   final List<Color> _presetColors = AppColors.customizablePastelColors;
 
@@ -38,6 +40,9 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_initializedFromArgs) return;
+    _initializedFromArgs = true;
+
     final args = ModalRoute.of(context)?.settings.arguments;
     if (args is String) {
       _lastRoute = args;
@@ -47,6 +52,7 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
       if (_editingCategory != null) {
         _nomeController.text = _editingCategory!.nome;
         _selectedColor = _editingCategory!.cor;
+        _selectedIcon = _editingCategory!.icone;
         _parentCategoryId = _editingCategory!.pai;
       }
     }
@@ -71,12 +77,14 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
         nome: nome,
         cor: _selectedColor,
         pai: _parentCategoryId,
+        icone: _selectedIcon,
       );
     } else {
       success = await Core.categoriasController.createCategory(
         nome: nome,
         cor: _selectedColor,
         pai: _parentCategoryId,
+        icone: _selectedIcon,
       );
     }
 
@@ -190,7 +198,19 @@ class _CriarEditarCategoriaPageState extends State<CriarEditarCategoriaPage> {
                     );
                   }).toList(),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: AppSpacing.lg),
+                CategoryIconSelector(
+                  selectedIcon: _selectedIcon,
+                  accentColor: _selectedColor,
+                  featuredIcons: AppIcons.featuredTaskHabitIcons,
+                  allowClear: true,
+                  onIconSelected: (icon) {
+                    setState(() {
+                      _selectedIcon = icon;
+                    });
+                  },
+                ),
+                const SizedBox(height: AppSpacing.lg),
                 DropdownButtonFormField<String>(
                   isExpanded: true,
                   initialValue: _parentCategoryId,

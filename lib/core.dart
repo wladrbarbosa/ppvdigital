@@ -213,5 +213,5 @@ class Core {
   }
 
   static GlobalKey<TarefasPageState> globalKey = GlobalKey<TarefasPageState>();
-  static const String appVersion = 'b0.32.1+1';
+  static const String appVersion = 'b0.33.0+1';
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/categorias_tarefas_habitos_model.dart';
 import 'package:ppvdigital/routes.g.dart';
 import 'package:routefly/routefly.dart';
@@ -49,7 +50,10 @@ class _CategoriasPageState extends State<CategoriasPage> {
                   );
                 }
               },
-              child: const Text('Remover', style: TextStyle(color: Colors.red)),
+              child: const Text(
+                'Remover',
+                style: TextStyle(color: AppColors.pastelError),
+              ),
             ),
           ],
         );
@@ -117,17 +121,26 @@ class _CategoriasPageState extends State<CategoriasPage> {
     BuildContext context,
     CategoriasTarefasHabitosModel category,
   ) {
+    final theme = Theme.of(context);
     return Card(
       elevation: 2,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      shape: RoundedRectangleBorder(borderRadius: AppRadius.roundedMd),
       child: Center(
         child: ListTile(
           leading: Container(
-            width: 32,
-            height: 32,
+            width: 40,
+            height: 40,
             decoration: BoxDecoration(
-              color: category.cor,
+              color: category.cor.withValues(alpha: 0.18),
               shape: BoxShape.circle,
+              border: Border.all(
+                color: category.cor.withValues(alpha: 0.4),
+              ),
+            ),
+            child: Icon(
+              AppIcons.resolve(category.icone),
+              color: category.cor,
+              size: 22,
             ),
           ),
           title: Text(
@@ -141,7 +154,10 @@ class _CategoriasPageState extends State<CategoriasPage> {
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                icon: const Icon(Icons.edit_outlined, color: Colors.blue),
+                icon: Icon(
+                  Icons.edit_outlined,
+                  color: theme.colorScheme.primary,
+                ),
                 onPressed: () {
                   Routefly.pushNavigate(
                     routePaths.capacitacao.criarEditarCategoria,
@@ -153,7 +169,10 @@ class _CategoriasPageState extends State<CategoriasPage> {
                 },
               ),
               IconButton(
-                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                icon: const Icon(
+                  Icons.delete_outline,
+                  color: AppColors.pastelError,
+                ),
                 onPressed: () => _showDeleteDialog(context, category.id),
               ),
             ],

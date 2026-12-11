@@ -311,4 +311,69 @@ void main() {
     expect(progress.length, equals(1));
     expect(progress.first.color, equals(AppColors.customizablePastelColors[3]));
   });
+
+  test('updateCategoryInLoadedTasks and updateCategoryInMetas propagate icone changes', () async {
+    final catOriginal = CategoriasTarefasHabitosModel(
+      id: 'cat_icon',
+      nome: 'Treino',
+      cor: AppColors.customizablePastelColors[0],
+      icone: 'fitness_center',
+      usuario: 'user1',
+    );
+
+    final item = TarefaHabitoModel(
+      id: 'th_icon_1',
+      nome: 'Corrida Matinal',
+      tipo: 'habito',
+      usuario: 'user1',
+      concluida: false,
+      agendamento: null,
+      tarefasHabitosQtd: [
+        TarefaHabitoQtdModel(
+          id: 'qtd_icon_1',
+          metaVezes: 1,
+          usuario: 'user1',
+          categoriasTarefasHabitos: catOriginal,
+          valor: 1,
+          reiniciaEmQtd: 1,
+          reiniciaEmTipo: 'dias',
+          vezesPraticado: 0,
+          createdAt: DateTime.now(),
+        ),
+      ],
+    );
+
+    await db.into(db.tarefaHabitos).insert(
+      TarefaHabitosCompanion.insert(
+        remoteId: 'th_icon_1',
+        nome: 'Corrida Matinal',
+        tipo: 'habito',
+        usuario: 'user1',
+        concluida: false,
+        metas: item.tarefasHabitosQtd,
+      ),
+    );
+    tarefasHabitosController.tarefasHabitosList.add(item);
+
+    final catUpdated = catOriginal.copyWith(icone: 'directions_run_rounded');
+    tarefasHabitosController.updateCategoryInLoadedTasks(catUpdated);
+    await driftRepo.updateCategoryInMetas(catUpdated);
+
+    expect(
+      tarefasHabitosController
+          .tarefasHabitosList
+          .first
+          .tarefasHabitosQtd
+          .first
+          .categoriasTarefasHabitos
+          ?.icone,
+      equals('directions_run_rounded'),
+    );
+
+    final rows = await db.select(db.tarefaHabitos).get();
+    expect(
+      rows.first.metas.first.categoriasTarefasHabitos?.icone,
+      equals('directions_run_rounded'),
+    );
+  });
 }

@@ -15,7 +15,7 @@ void main() {
       });
 
       final result = await PwaUpdateService.isUpdateAvailable(
-        'b0.32.0+1',
+        'b0.33.0+1',
         client: client,
         isWebOverride: false,
       );
@@ -24,10 +24,32 @@ void main() {
       expect(called, isFalse);
     });
 
-    test('consulta version.json na raiz e retorna true quando servidor difere', () async {
-      Uri? requestedUri;
+    test(
+      'consulta version.json na raiz e retorna true quando servidor difere',
+      () async {
+        Uri? requestedUri;
+        final client = MockClient((request) async {
+          requestedUri = request.url;
+          return http.Response(
+            jsonEncode({'version': '0.34.0', 'build_number': '1'}),
+            200,
+          );
+        });
+
+        final result = await PwaUpdateService.isUpdateAvailable(
+          'b0.33.0+1',
+          client: client,
+          isWebOverride: true,
+        );
+
+        expect(result, isTrue);
+        expect(requestedUri?.path, '/version.json');
+        expect(requestedUri?.queryParameters.containsKey('t'), isTrue);
+      },
+    );
+
+    test('retorna false quando versão limpa coincide com o servidor', () async {
       final client = MockClient((request) async {
-        requestedUri = request.url;
         return http.Response(
           jsonEncode({'version': '0.33.0', 'build_number': '1'}),
           200,
@@ -35,26 +57,7 @@ void main() {
       });
 
       final result = await PwaUpdateService.isUpdateAvailable(
-        'b0.32.0+1',
-        client: client,
-        isWebOverride: true,
-      );
-
-      expect(result, isTrue);
-      expect(requestedUri?.path, '/version.json');
-      expect(requestedUri?.queryParameters.containsKey('t'), isTrue);
-    });
-
-    test('retorna false quando versão limpa coincide com o servidor', () async {
-      final client = MockClient((request) async {
-        return http.Response(
-          jsonEncode({'version': '0.32.0', 'build_number': '1'}),
-          200,
-        );
-      });
-
-      final result = await PwaUpdateService.isUpdateAvailable(
-        'b0.32.0+1',
+        'b0.33.0+1',
         client: client,
         isWebOverride: true,
       );
@@ -68,7 +71,7 @@ void main() {
       );
       expect(
         await PwaUpdateService.isUpdateAvailable(
-          '0.32.0+1',
+          '0.33.0+1',
           client: errorClient,
           isWebOverride: true,
         ),
@@ -80,7 +83,7 @@ void main() {
       );
       expect(
         await PwaUpdateService.isUpdateAvailable(
-          '0.32.0+1',
+          '0.33.0+1',
           client: brokenClient,
           isWebOverride: true,
         ),

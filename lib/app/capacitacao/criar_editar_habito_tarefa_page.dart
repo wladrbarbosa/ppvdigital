@@ -1,6 +1,7 @@
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/tarefas_habitos_model.dart';
 import 'package:ppvdigital/routes.g.dart';
 import 'package:ppvdigital/util.dart';
@@ -540,10 +541,17 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
                                 child: Row(
                                   children: [
                                     CircleAvatar(
-                                      backgroundColor: cat.cor,
-                                      radius: 8,
+                                      backgroundColor: cat.cor.withValues(
+                                        alpha: 0.18,
+                                      ),
+                                      radius: 12,
+                                      child: Icon(
+                                        AppIcons.resolve(cat.icone),
+                                        color: cat.cor,
+                                        size: 14,
+                                      ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: AppSpacing.sm),
                                     Expanded(
                                       child: Text(
                                         cat.nome,

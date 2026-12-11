@@ -16,6 +16,7 @@ extension CategoriasTransformRowList on List<Row> {
         nome: (e.data['nome'] as String?) ?? '',
         cor: HexColor.fromHex((e.data['cor'] as String?) ?? '#000000'),
         pai: e.data['pai'] as String?,
+        icone: e.data['icone'] as String?,
       ),
     ).toList();
   }
@@ -171,6 +172,7 @@ class CategoriasController {
     required String nome,
     required Color cor,
     String? pai,
+    String? icone,
   }) async {
     try {
       if (Core.loginController.currentUser == null) {
@@ -188,6 +190,7 @@ class CategoriasController {
           'nome': nome,
           'cor': hexColor,
           'pai': pai,
+          'icone': icone,
           'usuario': Core.loginController.currentUser?.$id ?? '',
         },
       );
@@ -199,6 +202,7 @@ class CategoriasController {
             nome: nome,
             cor: cor,
             pai: pai,
+            icone: icone,
             usuario: Core.loginController.currentUser?.$id ?? '',
           ),
         );
@@ -219,6 +223,7 @@ class CategoriasController {
     required String nome,
     required Color cor,
     String? pai,
+    String? icone,
   }) async {
     try {
       if (Core.loginController.currentUser == null) {
@@ -236,6 +241,7 @@ class CategoriasController {
           'nome': nome,
           'cor': hexColor,
           'pai': pai,
+          'icone': icone,
           'usuario': Core.loginController.currentUser?.$id ?? '',
         },
       );
@@ -245,6 +251,7 @@ class CategoriasController {
         nome: nome,
         cor: cor,
         pai: pai,
+        icone: icone,
         usuario: Core.loginController.currentUser?.$id ?? '',
       );
 

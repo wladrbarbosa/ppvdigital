@@ -176,7 +176,9 @@ extension TarefasHabitosTransformDocumentList on List<Row> {
         ? CategoriasTarefasHabitosModel(
             id: (map[r'$id'] ?? map['id'] ?? '') as String,
             nome: (map['nome'] ?? '') as String,
+            pai: map['pai'] as String?,
             cor: HexColor.fromHex((map['cor'] ?? '#ffffff') as String),
+            icone: map['icone'] as String?,
             usuario: (map['usuario'] ?? '') as String,
           )
         : null;
