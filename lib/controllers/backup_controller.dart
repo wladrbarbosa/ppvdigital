@@ -28,47 +28,77 @@ class BackupController {
   final LoginController loginController;
 
   static const String keyGDriveAutoBackupEnabled = 'gdrive_auto_backup_enabled';
-  static const String keyLastGDriveBackupTimestamp = 'last_gdrive_backup_timestamp';
+  static const String keyLastGDriveBackupTimestamp =
+      'last_gdrive_backup_timestamp';
 
   // Manual MobX observables
-  final mobx.Observable<bool> _isLoading =
-      mobx.Observable<bool>(false, name: 'isLoading');
-  final mobx.Observable<bool> _isBackingUp =
-      mobx.Observable<bool>(false, name: 'isBackingUp');
-  final mobx.Observable<bool> _isRestoring =
-      mobx.Observable<bool>(false, name: 'isRestoring');
-  final mobx.Observable<String> _progressMessage =
-      mobx.Observable<String>('', name: 'progressMessage');
-  final mobx.Observable<double?> _progressValue =
-      mobx.Observable<double?>(null, name: 'progressValue');
-  final mobx.Observable<bool> _isAutoBackupEnabled =
-      mobx.Observable<bool>(false, name: 'isAutoBackupEnabled');
-  final mobx.Observable<DateTime?> _lastBackupTime =
-      mobx.Observable<DateTime?>(null, name: 'lastBackupTime');
-  final mobx.Observable<String?> _errorMessage =
-      mobx.Observable<String?>(null, name: 'errorMessage');
-  final mobx.Observable<String?> _successMessage =
-      mobx.Observable<String?>(null, name: 'successMessage');
-  final mobx.Observable<bool> _driveBackupsLoading =
-      mobx.Observable<bool>(false, name: 'driveBackupsLoading');
+  final mobx.Observable<bool> _isLoading = mobx.Observable<bool>(
+    false,
+    name: 'isLoading',
+  );
+  final mobx.Observable<bool> _isBackingUp = mobx.Observable<bool>(
+    false,
+    name: 'isBackingUp',
+  );
+  final mobx.Observable<bool> _isRestoring = mobx.Observable<bool>(
+    false,
+    name: 'isRestoring',
+  );
+  final mobx.Observable<String> _progressMessage = mobx.Observable<String>(
+    '',
+    name: 'progressMessage',
+  );
+  final mobx.Observable<double?> _progressValue = mobx.Observable<double?>(
+    null,
+    name: 'progressValue',
+  );
+  final mobx.Observable<bool> _isAutoBackupEnabled = mobx.Observable<bool>(
+    false,
+    name: 'isAutoBackupEnabled',
+  );
+  final mobx.Observable<DateTime?> _lastBackupTime = mobx.Observable<DateTime?>(
+    null,
+    name: 'lastBackupTime',
+  );
+  final mobx.Observable<String?> _errorMessage = mobx.Observable<String?>(
+    null,
+    name: 'errorMessage',
+  );
+  final mobx.Observable<String?> _successMessage = mobx.Observable<String?>(
+    null,
+    name: 'successMessage',
+  );
+  final mobx.Observable<bool> _driveBackupsLoading = mobx.Observable<bool>(
+    false,
+    name: 'driveBackupsLoading',
+  );
   final mobx.ObservableList<drive.File> _driveBackups =
       mobx.ObservableList<drive.File>();
 
   // Observables para sessão do Google Drive
-  final mobx.Observable<bool> _isGoogleConnected =
-      mobx.Observable<bool>(false, name: 'isGoogleConnected');
-  final mobx.Observable<String?> _googleUserEmail =
-      mobx.Observable<String?>(null, name: 'googleUserEmail');
-  final mobx.Observable<String?> _googleUserName =
-      mobx.Observable<String?>(null, name: 'googleUserName');
-  final mobx.Observable<String?> _googleClientId =
-      mobx.Observable<String?>(null, name: 'googleClientId');
+  final mobx.Observable<bool> _isGoogleConnected = mobx.Observable<bool>(
+    false,
+    name: 'isGoogleConnected',
+  );
+  final mobx.Observable<String?> _googleUserEmail = mobx.Observable<String?>(
+    null,
+    name: 'googleUserEmail',
+  );
+  final mobx.Observable<String?> _googleUserName = mobx.Observable<String?>(
+    null,
+    name: 'googleUserName',
+  );
+  final mobx.Observable<String?> _googleClientId = mobx.Observable<String?>(
+    null,
+    name: 'googleClientId',
+  );
 
   // Getters
   bool get isLoading => _isLoading.value;
   bool get isBackingUp => _isBackingUp.value;
   bool get isRestoring => _isRestoring.value;
-  bool get isBusy => _isLoading.value || _isBackingUp.value || _isRestoring.value;
+  bool get isBusy =>
+      _isLoading.value || _isBackingUp.value || _isRestoring.value;
   String get progressMessage => _progressMessage.value;
   double? get progressValue => _progressValue.value;
   bool get isAutoBackupEnabled => _isAutoBackupEnabled.value;
@@ -104,8 +134,12 @@ class BackupController {
   /// Carrega as preferências persistidas no SQLite e tenta recuperar sessão silenciosa.
   Future<void> loadSettings() async {
     try {
-      final autoBackupStr = await database.getSetting(keyGDriveAutoBackupEnabled);
-      final lastTimestampStr = await database.getSetting(keyLastGDriveBackupTimestamp);
+      final autoBackupStr = await database.getSetting(
+        keyGDriveAutoBackupEnabled,
+      );
+      final lastTimestampStr = await database.getSetting(
+        keyLastGDriveBackupTimestamp,
+      );
       final savedClientId = await database.getSetting('google_client_id');
 
       DateTime? parsedTime;
@@ -114,7 +148,8 @@ class BackupController {
       }
 
       final autoBackup = autoBackupStr == 'true';
-      final effectiveClientId = (savedClientId != null && savedClientId.isNotEmpty)
+      final effectiveClientId =
+          (savedClientId != null && savedClientId.isNotEmpty)
           ? savedClientId
           : Core.defaultGoogleClientId;
 
@@ -199,8 +234,7 @@ class BackupController {
           errStr.toLowerCase().contains('cancel')) {
         friendlyMessage = 'Conexão cancelada.';
       } else if (errStr.contains('Google Client ID não configurado')) {
-        friendlyMessage =
-            'A sincronização com o Google Drive não está habilitada. Defina GOOGLE_CLIENT_ID no arquivo .env ou nos parâmetros de inicialização.';
+        friendlyMessage = 'A sincronização com o Google Drive não está habilitada. Defina GOOGLE_CLIENT_ID no arquivo .env ou nos parâmetros de inicialização.';
       } else {
         friendlyMessage = 'Falha ao conectar conta Google: $e';
       }
@@ -264,7 +298,9 @@ class BackupController {
     final userId = loginController.userid;
     final userEmail = loginController.email ?? '';
     if (userId == null || userId.isEmpty) {
-      mobx.runInAction(() => _errorMessage.value = 'Usuário não autenticado no aplicativo');
+      mobx.runInAction(
+        () => _errorMessage.value = 'Usuário não autenticado no aplicativo',
+      );
       return null;
     }
 
@@ -290,7 +326,9 @@ class BackupController {
 
       final now = DateTime.now();
       await database.setSetting(
-          keyLastGDriveBackupTimestamp, now.toIso8601String());
+        keyLastGDriveBackupTimestamp,
+        now.toIso8601String(),
+      );
 
       mobx.runInAction(() {
         _lastBackupTime.value = now;
@@ -317,11 +355,15 @@ class BackupController {
     final userId = loginController.userid;
     final userEmail = loginController.email ?? '';
     if (userId == null || userId.isEmpty) {
-      mobx.runInAction(() => _errorMessage.value = 'Usuário não autenticado no aplicativo');
+      mobx.runInAction(
+        () => _errorMessage.value = 'Usuário não autenticado no aplicativo',
+      );
       return false;
     }
     if (!isGoogleConnected) {
-      mobx.runInAction(() => _errorMessage.value = 'Google Drive não conectado');
+      mobx.runInAction(
+        () => _errorMessage.value = 'Google Drive não conectado',
+      );
       return false;
     }
 
@@ -356,7 +398,9 @@ class BackupController {
 
       final now = DateTime.now();
       await database.setSetting(
-          keyLastGDriveBackupTimestamp, now.toIso8601String());
+        keyLastGDriveBackupTimestamp,
+        now.toIso8601String(),
+      );
 
       await fetchDriveBackups();
 
@@ -413,15 +457,19 @@ class BackupController {
 
       final now = DateTime.now();
       await database.setSetting(
-          keyLastGDriveBackupTimestamp, now.toIso8601String());
+        keyLastGDriveBackupTimestamp,
+        now.toIso8601String(),
+      );
 
       mobx.runInAction(() {
         _lastBackupTime.value = now;
       });
       await fetchDriveBackups();
     } catch (e, stack) {
-      log('Falha na execução silenciosa do backup diário no Google Drive: $e',
-          stackTrace: stack);
+      log(
+        'Falha na execução silenciosa do backup diário no Google Drive: $e',
+        stackTrace: stack,
+      );
     }
   }
 
@@ -433,7 +481,9 @@ class BackupController {
     clearMessages();
     final userId = loginController.userid;
     if (userId == null || userId.isEmpty) {
-      mobx.runInAction(() => _errorMessage.value = 'Usuário não autenticado no aplicativo');
+      mobx.runInAction(
+        () => _errorMessage.value = 'Usuário não autenticado no aplicativo',
+      );
       return false;
     }
 
@@ -457,8 +507,7 @@ class BackupController {
       );
 
       mobx.runInAction(() {
-        _successMessage.value =
-            'Restauração concluída com sucesso! Todos os dados foram restabelecidos.';
+        _successMessage.value = 'Restauração concluída com sucesso! Todos os dados foram restabelecidos.';
       });
       return true;
     } catch (e) {
@@ -482,7 +531,9 @@ class BackupController {
   }) async {
     clearMessages();
     if (!isGoogleConnected) {
-      mobx.runInAction(() => _errorMessage.value = 'Google Drive não conectado');
+      mobx.runInAction(
+        () => _errorMessage.value = 'Google Drive não conectado',
+      );
       return false;
     }
 
@@ -494,8 +545,10 @@ class BackupController {
 
     try {
       final jsonContent = await googleDriveService.downloadBackup(fileId);
-      return await restoreFromManualJson(jsonContent,
-          cleanReplace: cleanReplace);
+      return await restoreFromManualJson(
+        jsonContent,
+        cleanReplace: cleanReplace,
+      );
     } catch (e) {
       mobx.runInAction(() {
         _errorMessage.value = 'Falha ao baixar backup do Google Drive: $e';

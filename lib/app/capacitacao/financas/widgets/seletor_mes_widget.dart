@@ -54,26 +54,32 @@ class SeletorMesWidget extends StatelessWidget {
                 ),
               ],
             ),
-            InkWell(
-              onTap: () => _mostrarSeletorMesAno(context),
-              borderRadius: AppRadius.roundedSm,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12.0,
-                  vertical: 6.0,
-                ),
-                child: Row(
-                  children: [
-                    Text(
-                      capitalized,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
+            Flexible(
+              child: InkWell(
+                onTap: () => _mostrarSeletorMesAno(context),
+                borderRadius: AppRadius.roundedSm,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8.0,
+                    vertical: 6.0,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          capitalized,
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_drop_down, size: 20),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.arrow_drop_down, size: 20),
-                  ],
+                  ),
                 ),
               ),
             ),

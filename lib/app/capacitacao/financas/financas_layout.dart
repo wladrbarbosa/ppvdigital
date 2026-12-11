@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
 import 'package:ppvdigital/app/capacitacao/financas/widgets/exportar_transacoes_dialog.dart';
+import 'package:ppvdigital/app/capacitacao/financas/widgets/financas_dashboard_view.dart';
 import 'package:ppvdigital/app/capacitacao/financas/widgets/seletor_mes_widget.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
@@ -97,11 +98,11 @@ class _FinancasLayoutState extends State<FinancasLayout>
     super.initState();
     final cached = Core.financasController.cachedFilters;
     final int initialTab = (cached != null && cached['tabIndex'] is int)
-        ? (cached['tabIndex'] as int).clamp(0, 3)
+        ? (cached['tabIndex'] as int).clamp(0, 4)
         : 0;
     _tabController = TabController(
       initialIndex: initialTab,
-      length: 4,
+      length: 5,
       vsync: this,
     );
     if (cached != null) {
@@ -523,7 +524,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
           },
         ),
         actions: [
-          if (_tabController.index == 0)
+          if (_tabController.index == 1)
             IconButton(
               icon: Icon(
                 Icons.filter_list,
@@ -578,7 +579,9 @@ class _FinancasLayoutState extends State<FinancasLayout>
         child: SafeArea(
           child: TabBar(
             controller: _tabController,
+            labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
             tabs: const [
+              Tab(icon: Icon(Icons.insights), text: 'Dashboard'),
               Tab(icon: Icon(Icons.swap_horiz), text: 'Transações'),
               Tab(icon: Icon(Icons.account_balance_wallet), text: 'Contas'),
               Tab(icon: Icon(Icons.category), text: 'Categorias'),
@@ -593,7 +596,15 @@ class _FinancasLayoutState extends State<FinancasLayout>
           return TabBarView(
             controller: _tabController,
             children: [
-              // 1. Transactions Tab
+              // 1. Dashboard Tab
+              FinancasDashboardView(
+                selectedMonth: _appliedMonth,
+                displayMonth: _selectedMonth,
+                onMonthChanged: _onMonthChanged,
+                activeUserId: activeUser,
+              ),
+
+              // 2. Transactions Tab
               Observer(
                 builder: (context) {
                   final allTrans = Core.financasController.transacoesList;
@@ -871,7 +882,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
                 },
               ),
 
-              // 2. Accounts Tab
+              // 3. Accounts Tab
               Observer(
                 builder: (context) {
                   final accounts = Core.financasController.contasList;
@@ -960,7 +971,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
                 },
               ),
 
-              // 3. Categories Tab
+              // 4. Categories Tab
               Observer(
                 builder: (context) {
                   final categories = Core.financasController.categoriasList;
@@ -1050,7 +1061,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
                   );
                 },
               ),
-              // 4. Contacts Tab
+              // 5. Contacts Tab
               Observer(
                 builder: (context) {
                   final contatos = Core.financasController.contatosList;

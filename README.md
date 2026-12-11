@@ -8,7 +8,7 @@ bash grab.sh  # fetch runtime deps
 ![Drift](https://img.shields.io/badge/Database-Drift%20SQLite%20(v6)-lightgrey)
 ![Appwrite](https://img.shields.io/badge/Backend-Appwrite-FD366E?logo=appwrite)
 ![Design System](https://img.shields.io/badge/Design%20System-Pastel%20%26%20Leveza-7CB9A8)
-![Tests](https://img.shields.io/badge/Tests-290%2F290%20Passed-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-371%2F371%20Passed-brightgreen)
 
 O **PPVDigital** é uma plataforma completa desenvolvida em Flutter (Web/Mobile) para planejamento pessoal, acompanhamento de hábitos, gestão de tarefas e controle financeiro pessoal e compartilhado. O projeto traz para o formato digital o conceito do **Projeto Pessoal de Vida (PPV)**, com foco em capacitação, acompanhamento de métricas e funcionamento offline transparente.
 
@@ -79,6 +79,20 @@ O módulo financeiro permite controlar contas, categorias, lançamentos individu
   - **Separar por data**: Agrupa os lançamentos cronologicamente por dia e exibe o saldo acumulado ao final de cada data.
   - **Somente transações**: Lista linear com resumo consolidado e totais ao final.
 - **Ações**: Cópia instantânea para a área de transferência com feedback visual e download direto do arquivo `.csv` na Web e Mobile/Desktop.
+
+#### Dashboard Financeiro (`FinancasDashboardLogic`)
+- Aba dedicada (`Dashboard`) no `FinancasLayout` construída estritamente com o Design System Pastel & Leveza e `fl_chart`, executando todos os cálculos **100% offline sobre o cache local Drift SQLite** sem leituras adicionais no Appwrite.
+- **9 Gráficos Analíticos e Insights Automáticos**:
+  1. **Termômetro do Mês**: Receitas × Despesas (Efetivado sólido + Previsto translúcido), resultado líquido e taxa de poupança.
+  2. **Curva de Saldo Diário e Projeção**: Série contínua até hoje e tracejada até o fim do mês ancorada no saldo real das contas, com detecção automática de **Vale de Caixa**.
+  3. **Despesas por Categoria**: Gráfico de rosca interativo com ícones/cores das categorias, variação percentual em relação ao mês anterior e à média dos últimos 3 meses, além da economia calculada por divisões.
+  4. **Rigidez do Orçamento**: Separação entre **Fixos Contínuos** (`totalParcelas == null`), **Parcelamentos** e **Variáveis/Avulsos**, exibindo comprometimento sobre a receita e margem livre.
+  5. **Evolução Mensal (6m / 12m)**: Colunas agrupadas de Receitas × Despesas com linha média de despesas e legendas interativas.
+  6. **Horizonte de Parcelas e Fixos (6m / 12m)**: Barras empilhadas futuras combinando lançamentos já persistidos e projeção via `RecorrenciaService` (sem dupla contagem), destacando os **Eventos de Alívio de Parcelas** (mês e valor liberado por mês).
+  7. **Padrão de Gastos Variáveis**: Distribuição por dia da semana ou semana do mês (janela de 1 ou 3 meses), filtrando apenas gastos variáveis para identificar concentração em fins de semana ou picos semanais.
+  8. **Saldo Atual vs. Projetado por Conta**: Compara o `saldoAtual` com o saldo após efetivar despesas, receitas e transferências previstas no mês, sinalizando contas em risco de déficit.
+  9. **Balanço com Contatos**: Barras divergentes (A Receber vs. A Pagar em aberto, por mês ou geral) indicando dependência de reembolsos pendentes.
+- **Alternância Minha Cota vs. Fluxo Total**: O filtro `Minha Cota` aplica o rateio proporcional por `DivisaoTransacaoModel` e deduplica automaticamente receitas/despesas de `"Reembolso: ..."` nos fluxos agregados para evitar dupla contagem; preferências e filtros de contas são persistidos localmente em `AppSettings` (`financas_dashboard_prefs`).
 
 ---
 

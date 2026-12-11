@@ -1,0 +1,936 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:ppvdigital/app/capacitacao/financas/services/financas_dashboard_logic.dart';
+import 'package:ppvdigital/design_system/app_colors.dart';
+import 'package:ppvdigital/models/categoria_transacao_model.dart';
+import 'package:ppvdigital/models/conta_model.dart';
+import 'package:ppvdigital/models/contato_model.dart';
+import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/transacao_model.dart';
+import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
+
+void main() {
+  setUpAll(() async {
+    await initializeDateFormatting('pt_BR');
+  });
+
+  const activeUserId = 'user-1';
+  final selfContato = ContatoModel(
+    id: 'c-self',
+    ownerId: activeUserId,
+    nome: 'Wladimir (Eu)',
+    userId: activeUserId,
+  );
+  final friendContato = ContatoModel(
+    id: 'c-ana',
+    ownerId: activeUserId,
+    nome: 'Ana',
+  );
+  final friendB = ContatoModel(
+    id: 'c-bruno',
+    ownerId: activeUserId,
+    nome: 'Bruno',
+  );
+  final contatos = [selfContato, friendContato, friendB];
+
+  final contaNu = ContaModel(
+    id: 'acc-1',
+    name: 'Nubank',
+    userId: activeUserId,
+    saldoAtual: 1000.0,
+  );
+  final contaItau = ContaModel(
+    id: 'acc-2',
+    name: 'Itaú',
+    userId: activeUserId,
+    saldoAtual: 500.0,
+  );
+
+  final catAlimentacao = CategoriaTransacaoModel(
+    id: 'cat-food',
+    userId: activeUserId,
+    name: 'Alimentação',
+    icone: 'restaurant',
+    cor: AppColors.pastelError,
+  );
+  final catMoradia = CategoriaTransacaoModel(
+    id: 'cat-home',
+    userId: activeUserId,
+    name: 'Moradia',
+    icone: 'home',
+  );
+
+  group('FinancasDashboardLogic - helpers & classification', () {
+    test('classifyNatureza distingue fixo, parcelado e variavel corretamente', () {
+      // Fixo indeterminado (totalParcelas == null, mesmo com fimRecorrencia preenchido)
+      final txFixoIndeterminado = TransacaoModel(
+        id: 't1',
+        descricao: 'Aluguel',
+        valor: 1500,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 5),
+        consolidada: true,
+        recorrencia: TransacaoRecorrenciaModel(
+          id: 'rec-1',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+          fimRecorrencia: DateTime(2028, 12, 5),
+        ),
+        divisoes: const [],
+      );
+      expect(
+        FinancasDashboardLogic.classifyNatureza(txFixoIndeterminado),
+        NaturezaGasto.fixo,
+      );
+
+      // Parcelado via totalParcelas > 1
+      final txParceladoRec = TransacaoModel(
+        id: 't2',
+        descricao: 'Notebook',
+        valor: 500,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 10),
+        consolidada: false,
+        recorrencia: TransacaoRecorrenciaModel(
+          id: 'rec-2',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+          totalParcelas: 6,
+          parcelaInicio: 1,
+        ),
+        divisoes: const [],
+      );
+      expect(
+        FinancasDashboardLogic.classifyNatureza(txParceladoRec),
+        NaturezaGasto.parcelado,
+      );
+
+      // Parcelado via padrão na descrição sem objeto recorrencia
+      final txParceladoDesc = TransacaoModel(
+        id: 't3',
+        descricao: 'Celular (Parcela 2/10)',
+        valor: 300,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 12),
+        consolidada: true,
+        divisoes: const [],
+      );
+      expect(
+        FinancasDashboardLogic.classifyNatureza(txParceladoDesc),
+        NaturezaGasto.parcelado,
+      );
+
+      // Variável
+      final txVariavel = TransacaoModel(
+        id: 't4',
+        descricao: 'Jantar',
+        valor: 90,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 11),
+        consolidada: true,
+        divisoes: const [],
+      );
+      expect(
+        FinancasDashboardLogic.classifyNatureza(txVariavel),
+        NaturezaGasto.variavel,
+      );
+    });
+
+    test('effectiveValor e isReembolsoTerceiro calculam minha cota corretamente', () {
+      final contatosById = {for (final c in contatos) c.id: c};
+      final txDividida = TransacaoModel(
+        id: 't-div',
+        descricao: 'Mercado',
+        valor: 300,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 3),
+        consolidada: true,
+        conta: contaNu,
+        divisoes: [
+          DivisaoTransacaoModel(
+            id: 'd1',
+            transacaoId: 't-div',
+            contatoResponsavel: 'c-self',
+            peso: 1.0,
+          ),
+          DivisaoTransacaoModel(
+            id: 'd2',
+            transacaoId: 't-div',
+            contatoResponsavel: 'c-ana',
+            peso: 2.0,
+          ),
+        ],
+      );
+
+      expect(
+        FinancasDashboardLogic.effectiveValor(
+          txDividida,
+          minhaCotaOnly: false,
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+        ),
+        300.0,
+      );
+      expect(
+        FinancasDashboardLogic.effectiveValor(
+          txDividida,
+          minhaCotaOnly: true,
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+        ),
+        closeTo(100.0, 0.001),
+      );
+
+      // Peso total 0 ou activeUserId vazio -> 0.0
+      final txZeroPeso = txDividida.copyWith(
+        divisoes: [
+          DivisaoTransacaoModel(
+            id: 'd3',
+            transacaoId: 't-div',
+            contatoResponsavel: 'c-self',
+            peso: 0.0,
+          ),
+        ],
+      );
+      expect(
+        FinancasDashboardLogic.effectiveValor(
+          txZeroPeso,
+          minhaCotaOnly: true,
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+        ),
+        0.0,
+      );
+      expect(
+        FinancasDashboardLogic.effectiveValor(
+          txDividida,
+          minhaCotaOnly: true,
+          activeUserId: '',
+          contatosById: contatosById,
+        ),
+        0.0,
+      );
+
+      final txReembolso = TransacaoModel(
+        id: 't-reemb',
+        descricao: 'Reembolso: Mercado',
+        valor: 200,
+        tipo: 'receita',
+        dataCompetencia: DateTime(2026, 12, 3),
+        consolidada: false,
+        devedorContato: friendContato,
+        divisoes: const [],
+      );
+      expect(FinancasDashboardLogic.isReembolsoTerceiro(txReembolso), isTrue);
+      expect(FinancasDashboardLogic.isReembolsoTerceiro(txDividida), isFalse);
+    });
+
+    test('formatShortMonth e formatShortMonthYear funcionam para todos os meses', () {
+      expect(
+        FinancasDashboardLogic.formatShortMonth(DateTime(2026)),
+        'Jan',
+      );
+      expect(
+        FinancasDashboardLogic.formatShortMonth(DateTime(2026, 12)),
+        'Dez',
+      );
+      expect(
+        FinancasDashboardLogic.formatShortMonthYear(DateTime(2027, 3)),
+        'Mar/27',
+      );
+    });
+  });
+
+  group('FinancasDashboardLogic - Empty State', () {
+    test('buildSnapshot lida com listas vazias sem erros', () {
+      final snap = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: const [],
+        contas: const [],
+        contatos: const [],
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+
+      expect(snap.thermometer.receitaTotal, 0.0);
+      expect(snap.thermometer.despesaTotal, 0.0);
+      expect(snap.thermometer.taxaPoupancaProjetada, 0.0);
+      expect(snap.thermometer.percentualComprometido, 0.0);
+      expect(snap.dailyBalance.points.length, 31);
+      expect(snap.dailyBalance.hasNegativeRisk, isFalse);
+      expect(snap.categoryBreakdown.items, isEmpty);
+      expect(snap.budgetRigidity.totalDespesas, 0.0);
+      expect(snap.monthlyEvolution.points.length, 6);
+      expect(snap.installmentHorizon.months.length, 6);
+      expect(snap.spendingPattern.totalVariavel, 0.0);
+      expect(snap.accountProjection.items, isEmpty);
+      expect(snap.contactsBalance.items, isEmpty);
+      expect(snap.insights, isEmpty);
+    });
+  });
+
+  group('FinancasDashboardLogic - Charts 1 to 9 & Insights', () {
+    test('Termômetro calcula efetivado, previsto, taxa de poupança e transferências filtradas', () {
+      final contatosById = {for (final c in contatos) c.id: c};
+      final txs = [
+        TransacaoModel(
+          id: 'r1',
+          descricao: 'Salário',
+          valor: 5000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'r2',
+          descricao: 'Freela',
+          valor: 1000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 20),
+          consolidada: false,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'd1',
+          descricao: 'Aluguel',
+          valor: 2000,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 6),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'd2',
+          descricao: 'Luz',
+          valor: 400,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 18),
+          consolidada: false,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        // Transferência saindo de Nu para Itau
+        TransacaoModel(
+          id: 'tr1',
+          descricao: 'Reserva',
+          valor: 300,
+          tipo: 'transferencia',
+          dataCompetencia: DateTime(2026, 12, 10),
+          consolidada: true,
+          conta: contaNu,
+          contaDestino: contaItau,
+          divisoes: const [],
+        ),
+      ];
+
+      final thermAll = FinancasDashboardLogic.computeMonthlyThermometer(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+      );
+      expect(thermAll.receitaEfetivada, 5000);
+      expect(thermAll.receitaPrevista, 1000);
+      expect(thermAll.despesaEfetivada, 2000);
+      expect(thermAll.despesaPrevista, 400);
+      expect(thermAll.resultadoEfetivado, 3000);
+      expect(thermAll.resultadoProjetado, 3600);
+      expect(thermAll.taxaPoupancaProjetada, closeTo(60.0, 0.01));
+
+      // Sem previstas
+      final thermOnlyCons = FinancasDashboardLogic.computeMonthlyThermometer(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        incluirPrevistas: false,
+      );
+      expect(thermOnlyCons.receitaPrevista, 0);
+      expect(thermOnlyCons.despesaPrevista, 0);
+
+      // Filtro somente conta Itau -> transferência de entrada soma como entrada
+      final thermItau = FinancasDashboardLogic.computeMonthlyThermometer(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        selectedContaIds: {'acc-2'},
+      );
+      expect(thermItau.receitaEfetivada, 300);
+    });
+
+    test('Curva de saldo diário ancora no saldo atual e detecta vale negativo', () {
+      final contatosById = {for (final c in contatos) c.id: c};
+      final txs = [
+        // Consolidado dia 5: +1000 (portanto saldo inicial do mês = 1000 - 1000 = 0? Se saldoAtual=1000 e houve +1000 em dez, inicial=0)
+        TransacaoModel(
+          id: 'r1',
+          descricao: 'Salário',
+          valor: 1000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        // Prevista dia 15: -1500 -> saldo cai para -500 (vale negativo!)
+        TransacaoModel(
+          id: 'd1',
+          descricao: 'Cartão',
+          valor: 1500,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 15),
+          consolidada: false,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        // Prevista dia 20: +2000 -> recupera para +1500
+        TransacaoModel(
+          id: 'r2',
+          descricao: 'Freela',
+          valor: 2000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 20),
+          consolidada: false,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+      ];
+
+      final curve = FinancasDashboardLogic.computeDailyBalanceCurve(
+        allTransactions: txs,
+        contas: [contaNu],
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+
+      expect(curve.isShareOnlyFlow, isFalse);
+      expect(curve.saldoInicialMes, closeTo(0.0, 0.01));
+      expect(curve.todayDayIndex, 10); // day 11 -> index 10
+      expect(curve.points[10].isProjected, isFalse);
+      expect(curve.points[11].isProjected, isTrue);
+      expect(curve.hasNegativeRisk, isTrue);
+      expect(curve.minPoint?.day, 15);
+      expect(curve.minPoint?.saldo, closeTo(-500.0, 0.01));
+      expect(curve.endingBalance, closeTo(1500.0, 0.01));
+
+      // Mês futuro (Jan/2027) -> tudo projetado e inclui previstas intermediárias de Dez/2026
+      final futureCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+        allTransactions: txs,
+        contas: [contaNu],
+        selectedMonth: DateTime(2027),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+      expect(futureCurve.todayDayIndex, isNull);
+      expect(futureCurve.points.every((p) => p.isProjected), isTrue);
+      expect(futureCurve.saldoInicialMes, closeTo(1500.0, 0.01));
+
+      // Mês passado (Nov/2026) -> nada projetado
+      final pastCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+        allTransactions: txs,
+        contas: [contaNu],
+        selectedMonth: DateTime(2026, 11),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+      expect(pastCurve.points.every((p) => !p.isProjected), isTrue);
+
+      // Modo Minha Cota -> fluxo relativo a partir de 0
+      final shareCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+        allTransactions: txs,
+        contas: [contaNu],
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        minhaCotaOnly: true,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+      expect(shareCurve.isShareOnlyFlow, isTrue);
+      expect(shareCurve.saldoInicialMes, 0.0);
+    });
+
+    test('Categoria calcula MoM, média 3 meses, economia de divisões e deduplica Reembolso', () {
+      final contatosById = {for (final c in contatos) c.id: c};
+      final txs = [
+        // Meses anteriores (Set, Out, Nov = 100 cada -> média 100, mês ant = 100)
+        TransacaoModel(
+          id: 'p1',
+          descricao: 'Restaurante',
+          valor: 100,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 9, 10),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'p2',
+          descricao: 'Restaurante',
+          valor: 100,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 10, 10),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'p3',
+          descricao: 'Restaurante',
+          valor: 100,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 11, 10),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: const [],
+        ),
+        // Dezembro: Alimentação 300 (dividido 50/50 -> minha cota 150)
+        TransacaoModel(
+          id: 'c1',
+          descricao: 'Supermercado',
+          valor: 300,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 4),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: [
+            DivisaoTransacaoModel(
+              id: 'd1',
+              transacaoId: 'c1',
+              contatoResponsavel: 'c-self',
+              peso: 1,
+            ),
+            DivisaoTransacaoModel(
+              id: 'd2',
+              transacaoId: 'c1',
+              contatoResponsavel: 'c-ana',
+              peso: 1,
+            ),
+          ],
+        ),
+        // Reembolso de despesa que seria ignorado em minhaCotaOnly
+        TransacaoModel(
+          id: 'c2',
+          descricao: 'Reembolso: Conta',
+          valor: 80,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: false,
+          conta: contaNu,
+          categoria: catMoradia,
+          credorContato: friendContato,
+          divisoes: const [],
+        ),
+        // Sem categoria
+        TransacaoModel(
+          id: 'c3',
+          descricao: 'Diversos',
+          valor: 50,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 6),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+      ];
+
+      final bruto = FinancasDashboardLogic.computeCategoryBreakdown(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+      );
+      expect(bruto.totalDespesasBruto, 430);
+      expect(bruto.totalDespesasMinhaCota, 200); // 150 + 50 (sem o reembolso de 80)
+      expect(bruto.economiaPorDivisoes, 230);
+
+      final foodBruto = bruto.items.firstWhere((i) => i.categoryId == 'cat-food');
+      expect(foodBruto.valor, 300);
+      expect(foodBruto.valorMesAnterior, 100);
+      expect(foodBruto.mediaUltimos3Meses, 100);
+      expect(foodBruto.deltaPercentualVsMesAnterior, closeTo(200.0, 0.01));
+      expect(foodBruto.deltaPercentualVsMedia3m, closeTo(200.0, 0.01));
+
+      final share = FinancasDashboardLogic.computeCategoryBreakdown(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+        minhaCotaOnly: true,
+      );
+      expect(share.totalDespesas, 200);
+      expect(share.items.any((i) => i.categoryId == 'cat-home'), isFalse);
+      expect(
+        share.items.any((i) => i.categoryId == '__sem_categoria__'),
+        isTrue,
+      );
+    });
+
+    test('Horizonte de parcelas evita dupla contagem, projeta séries e detecta alívio', () {
+      final contatosById = {for (final c in contatos) c.id: c};
+      final txs = [
+        // Fixo sem linhas futuras no cache -> deve projetar para os próximos meses
+        TransacaoModel(
+          id: 'f1',
+          descricao: 'Internet',
+          valor: 100,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: true,
+          conta: contaNu,
+          recorrencia: TransacaoRecorrenciaModel(
+            id: 'rec-net',
+            tipoRecorrencia: 'mês',
+            frequencia: 1,
+          ),
+          divisoes: const [],
+        ),
+        // Parcela 2/3 já com parcela 3/3 presente no cache -> não deve duplicar
+        TransacaoModel(
+          id: 'p-cur',
+          descricao: 'TV (Parcela 2/3)',
+          valor: 400,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          consolidada: true,
+          conta: contaNu,
+          recorrencia: TransacaoRecorrenciaModel(
+            id: 'rec-tv',
+            tipoRecorrencia: 'mês',
+            frequencia: 1,
+            totalParcelas: 3,
+            parcelaInicio: 1,
+          ),
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'p-next',
+          descricao: 'TV (Parcela 3/3)',
+          valor: 400,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2027, 1, 10),
+          consolidada: false,
+          conta: contaNu,
+          recorrencia: TransacaoRecorrenciaModel(
+            id: 'rec-tv',
+            tipoRecorrencia: 'mês',
+            frequencia: 1,
+            totalParcelas: 3,
+            parcelaInicio: 1,
+          ),
+          divisoes: const [],
+        ),
+        // Parcelado 1/2 sem linha futura no cache -> projeta parcela 2/2 para Jan/2027 e alívio em Fev/2027
+        TransacaoModel(
+          id: 'p-synth',
+          descricao: 'Curso (Parcela 1/2)',
+          valor: 250,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 15),
+          consolidada: false,
+          conta: contaNu,
+          recorrencia: TransacaoRecorrenciaModel(
+            id: 'rec-curso',
+            tipoRecorrencia: 'mês',
+            frequencia: 1,
+            totalParcelas: 2,
+            parcelaInicio: 1,
+          ),
+          divisoes: const [],
+        ),
+        // Avulso previsto no mês
+        TransacaoModel(
+          id: 'v1',
+          descricao: 'Presente',
+          valor: 150,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 22),
+          consolidada: false,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+      ];
+
+      final horizon = FinancasDashboardLogic.computeInstallmentHorizon(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: contatosById,
+      );
+
+      expect(horizon.months.length, 6);
+      // Dez/2026: fixo 100, parcelado 650 (400+250), avulsoPrevisto 150
+      expect(horizon.months[0].valorFixo, 100);
+      expect(horizon.months[0].valorParcelado, 650);
+      expect(horizon.months[0].valorAvulsoPrevisto, 150);
+
+      // Jan/2027: fixo 100 (projetado), parcelado 650 (400 real + 250 projetado sem duplicar 400!)
+      expect(horizon.months[1].valorFixo, 100);
+      expect(horizon.months[1].valorParcelado, 650);
+
+      // Fev/2027: ambos encerram em Jan/2027 -> alívio de 650 em Fev/2027!
+      expect(horizon.months[2].valorParcelado, 0);
+      expect(horizon.proximoAlivio, isNotNull);
+      expect(horizon.proximoAlivio!.reliefMonth, DateTime(2027, 2));
+      expect(horizon.proximoAlivio!.valorLiberado, 650);
+      expect(
+        horizon.proximoAlivio!.descricoesEncerradas,
+        containsAll(['TV', 'Curso']),
+      );
+    });
+
+    test('Evolução mensal, Padrão de Gastos Variáveis, Contas, Contatos e Insights', () {
+      final txs = [
+        // Novembro
+        TransacaoModel(
+          id: 'nov-r',
+          descricao: 'Salário Nov',
+          valor: 4000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 11, 5),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'nov-d',
+          descricao: 'Mercado Nov',
+          valor: 200,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 11, 10),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: const [],
+        ),
+        // Dezembro: Receita 2000, Fixo 1500, Parcelado 600 -> rigidez 105%, despesa > receita
+        TransacaoModel(
+          id: 'dez-r',
+          descricao: 'Salário Dez',
+          valor: 2000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'dez-fixo',
+          descricao: 'Aluguel',
+          valor: 1500,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: false,
+          conta: contaItau, // Itau tem saldo 500 -> fica -1000 em risco!
+          categoria: catMoradia,
+          recorrencia: TransacaoRecorrenciaModel(
+            id: 'rec-alug',
+            tipoRecorrencia: 'mês',
+            frequencia: 1,
+          ),
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'dez-parc',
+          descricao: 'Curso (Parcela 1/2)',
+          valor: 600,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 12),
+          consolidada: false,
+          conta: contaNu,
+          recorrencia: TransacaoRecorrenciaModel(
+            id: 'rec-c2',
+            tipoRecorrencia: 'mês',
+            frequencia: 1,
+            totalParcelas: 2,
+          ),
+          divisoes: const [],
+        ),
+        // Variáveis em Dezembro: 12/12/2026 é sábado, 11/12 é sexta, 02/12 é quarta
+        TransacaoModel(
+          id: 'dez-var1',
+          descricao: 'Bar Sexta',
+          valor: 300,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 11),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'dez-var2',
+          descricao: 'Café Quarta',
+          valor: 100,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 2),
+          consolidada: true,
+          conta: contaNu,
+          categoria: catAlimentacao,
+          divisoes: const [],
+        ),
+        // Contatos pendentes
+        TransacaoModel(
+          id: 'cont-1',
+          descricao: 'Reembolso: Jantar',
+          valor: 250,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 18),
+          consolidada: false,
+          conta: contaNu,
+          devedorContato: friendContato,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'cont-2',
+          descricao: 'Partilha: Uber',
+          valor: 50,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 11, 28),
+          consolidada: false,
+          conta: contaNu,
+          credorContato: friendB,
+          divisoes: const [],
+        ),
+      ];
+
+      final snap = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu, contaItau],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+
+      // Rigidez: 1500 fixo, 600 parcelado, 400 variável; receitas = 2000 + 250 (reembolso) = 2250
+      expect(snap.budgetRigidity.valorFixo, 1500);
+      expect(snap.budgetRigidity.valorParcelado, 600);
+      expect(snap.budgetRigidity.valorVariavel, 400);
+      expect(
+        snap.budgetRigidity.comprometimentoFixoEParceladoSobreReceita,
+        closeTo(93.33, 0.01),
+      );
+      final rigidityMinhaCota = FinancasDashboardLogic.computeBudgetRigidity(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: {for (final c in contatos) c.id: c},
+        minhaCotaOnly: true,
+      );
+      expect(
+        rigidityMinhaCota.comprometimentoFixoEParceladoSobreReceita,
+        closeTo(105.0, 0.01),
+      );
+
+      // Evolução: 2 meses com dados (Nov positivo, Dez negativo)
+      expect(snap.monthlyEvolution.mesesComDados, 2);
+      expect(snap.monthlyEvolution.mesesPositivos, 1);
+      expect(snap.monthlyEvolution.mesMaiorDespesa?.month, DateTime(2026, 12));
+      expect(snap.monthlyEvolution.mesMenorDespesa?.month, DateTime(2026, 11));
+
+      // Padrão variável: total 400 (excluiu fixo e parcelado!), 300 na sexta (75% fim de semana)
+      expect(snap.spendingPattern.totalVariavel, 400);
+      expect(snap.spendingPattern.weekendSharePct, closeTo(75.0, 0.01));
+      expect(snap.spendingPattern.peakWeekday?.weekday, DateTime.friday);
+
+      // Janela de 3 meses inclui Nov (200 + 50 de cont-2) -> 650
+      final pattern3m = FinancasDashboardLogic.computeSpendingPattern(
+        allTransactions: txs,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        contatosById: {for (final c in contatos) c.id: c},
+        windowMonths: 3,
+      );
+      expect(pattern3m.totalVariavel, 650);
+
+      // Projeção por contas: Itau tem saldo 500 e -1500 previsto -> -1000 em risco
+      expect(snap.accountProjection.contasEmRisco.length, 1);
+      expect(snap.accountProjection.contasEmRisco.first.conta.id, 'acc-2');
+      expect(snap.accountProjection.contasEmRisco.first.deficitProjetado, 1000);
+
+      // Contatos allOpen: Ana +250 a receber, Bruno -50 a pagar
+      expect(snap.contactsBalance.totalAReceber, 250);
+      expect(snap.contactsBalance.totalAPagar, 50);
+      expect(snap.contactsBalance.saldoLiquidoTotal, 200);
+
+      // Contatos apenas do mês selecionado: exclui cont-2 de Nov
+      final contactsMonth = FinancasDashboardLogic.computeContactsBalance(
+        allTransactions: txs,
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        resultadoProjetadoMes: 500,
+        allOpenMode: false,
+      );
+      expect(contactsMonth.totalAReceber, 250);
+      expect(contactsMonth.totalAPagar, 0);
+      expect(contactsMonth.dependenciaReembolsoPct, closeTo(50.0, 0.01));
+
+      // Insights gerados
+      final ids = snap.insights.map((e) => e.id).toSet();
+      expect(ids, isNot(contains('account_deficit_risk')));
+      expect(ids, contains('expenses_above_income'));
+      expect(ids, contains('high_budget_rigidity'));
+      expect(ids, contains('installment_relief'));
+      expect(ids, contains('contacts_balance_summary'));
+      expect(ids, contains('spending_pattern_peak'));
+      expect(
+        snap.insights.every((i) => i.tooltip.trim().isNotEmpty),
+        isTrue,
+      );
+    });
+
+    test('Gera insight de poupança saudável quando sobra >= 20%', () {
+      final txs = [
+        TransacaoModel(
+          id: 'r1',
+          descricao: 'Salário',
+          valor: 5000,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 5),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'd1',
+          descricao: 'Gasto',
+          valor: 1000,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          consolidada: true,
+          conta: contaNu,
+          divisoes: const [],
+        ),
+      ];
+      final snap = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+      expect(
+        snap.insights.any((i) => i.id == 'healthy_savings_rate'),
+        isTrue,
+      );
+      expect(
+        snap.insights.every((i) => i.tooltip.trim().isNotEmpty),
+        isTrue,
+      );
+    });
+  });
+}

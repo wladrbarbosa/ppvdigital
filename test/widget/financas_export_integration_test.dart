@@ -140,6 +140,10 @@ void main() {
 
     await tester.pumpAndSettle();
 
+    // Navegar para a aba Transações (índice 1)
+    await tester.tap(find.text('Transações'));
+    await tester.pumpAndSettle();
+
     // Localizar botão de exportar no SeletorMesWidget
     final exportButtonFinder = find.byTooltip('Exportar transações');
     expect(exportButtonFinder, findsOneWidget);
