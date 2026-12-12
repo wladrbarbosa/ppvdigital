@@ -187,9 +187,9 @@ class AppwriteTarefaHabitoRepository implements TarefaHabitoRepository {
         'usuario': usuarioId,
         'concluida': false,
         'arquivado': arquivado,
-        'agendamento': agendamento?.toIso8601String(),
+        'agendamento': agendamento?.toUtc().toIso8601String(),
         'tarefasHabitosQtds': qtdRowIds,
-        'duration': duration,
+        'duration': (duration != null && duration <= 0) ? null : duration,
       },
     );
 
@@ -253,9 +253,9 @@ class AppwriteTarefaHabitoRepository implements TarefaHabitoRepository {
       'nome': nome,
       'tipo': tipo,
       'usuario': usuarioId,
-      'agendamento': agendamento?.toIso8601String(),
+      'agendamento': agendamento?.toUtc().toIso8601String(),
       'tarefasHabitosQtds': finalQtdRowIds,
-      'duration': duration,
+      'duration': (duration != null && duration <= 0) ? null : duration,
     };
     if (arquivado != null) {
       updateData['arquivado'] = arquivado;

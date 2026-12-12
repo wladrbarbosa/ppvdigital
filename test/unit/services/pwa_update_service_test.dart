@@ -31,7 +31,7 @@ void main() {
         final client = MockClient((request) async {
           requestedUri = request.url;
           return http.Response(
-            jsonEncode({'version': '0.34.0', 'build_number': '1'}),
+            jsonEncode({'version': '0.35.0', 'build_number': '1'}),
             200,
           );
         });

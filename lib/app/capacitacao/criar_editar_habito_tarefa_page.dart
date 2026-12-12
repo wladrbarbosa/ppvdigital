@@ -1,5 +1,7 @@
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ppvdigital/app/capacitacao/tarefas_habitos/valor_referencia_helper.dart';
+import 'package:ppvdigital/app/capacitacao/tarefas_habitos/valor_referencia_picker_dialog.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/tarefas_habitos_model.dart';
@@ -100,6 +102,10 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
   void initState() {
     super.initState();
     Core.categoriasController.loadDocuments();
+    final thController = Core.maybeTarefasHabitosController;
+    if (thController != null && thController.tarefasHabitosList.isEmpty) {
+      thController.loadDocuments();
+    }
 
     if (widget.editingItem != null) {
       final item = widget.editingItem!;
@@ -118,7 +124,7 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
             createdAt: qtd.createdAt,
             vezesPraticado: qtd.vezesPraticado,
             metaVezes: _tipo == 'tarefa' ? '1' : qtd.metaVezes.toString(),
-            valor: qtd.valor.abs().toPtBr(compactIfInteger: true),
+            valor: ValorReferenciaHelper.formatValorParaCampo(qtd.valor),
             reiniciaEmQtd: _tipo == 'tarefa' || _isHabitoNegativo
                 ? '1'
                 : qtd.reiniciaEmQtd.toString(),
@@ -135,12 +141,62 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
       _metas.add(
         MetaItem(
           metaVezes: '1',
-          valor: '1.0',
+          valor: '1',
           reiniciaEmQtd: '1',
           reiniciaEmTipo: 'dias',
         ),
       );
     }
+  }
+
+  Future<void> _openValorReferenciaPicker(MetaItem meta) async {
+    final double? currentVal = ValorReferenciaHelper.parseValorAtual(
+      meta.valorController.text,
+    );
+    final double? picked = await showValorReferenciaPicker(
+      context,
+      currentValue: currentVal,
+      editingItemId: widget.editingItem?.id,
+      editingMetaId: meta.id,
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        meta.valorController.text = ValorReferenciaHelper.formatValorParaCampo(
+          picked,
+        );
+      });
+    }
+  }
+
+  Widget _buildValorField(MetaItem meta) {
+    final String labelText = _tipo == 'habito'
+        ? (_isHabitoNegativo ? 'Impacto Negativo (Valor)' : 'Valor por Vez')
+        : 'Valor';
+
+    return TextFormField(
+      controller: meta.valorController,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: InputDecoration(
+        labelText: labelText,
+        border: const OutlineInputBorder(),
+        suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+        suffixIcon: IconButton(
+          tooltip: 'Usar valor de referência',
+          icon: const Icon(Icons.manage_search_rounded),
+          visualDensity: VisualDensity.compact,
+          onPressed: () => _openValorReferenciaPicker(meta),
+        ),
+      ),
+      validator: (value) {
+        if (value == null || value.trim().isEmpty) {
+          return 'Obrigatório';
+        }
+        if (ValorReferenciaHelper.parseValorAtual(value) == null) {
+          return 'Inválido';
+        }
+        return null;
+      },
+    );
   }
 
   @override
@@ -615,27 +671,7 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            Expanded(
-                              child: TextFormField(
-                                controller: meta.valorController,
-                                keyboardType: TextInputType.number,
-                                decoration: InputDecoration(
-                                  labelText: _isHabitoNegativo
-                                      ? 'Impacto Negativo (Valor)'
-                                      : 'Valor por Vez',
-                                  border: const OutlineInputBorder(),
-                                ),
-                                validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'Obrigatório';
-                                  }
-                                  if (num.tryParse(value) == null) {
-                                    return 'Inválido';
-                                  }
-                                  return null;
-                                },
-                              ),
-                            ),
+                            Expanded(child: _buildValorField(meta)),
                           ],
                         ),
                         if (!_isHabitoNegativo) ...[
@@ -701,23 +737,7 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
                           ),
                         ],
                       ] else ...[
-                        TextFormField(
-                          controller: meta.valorController,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Valor',
-                            border: OutlineInputBorder(),
-                          ),
-                          validator: (value) {
-                            if (value == null || value.trim().isEmpty) {
-                              return 'Obrigatório';
-                            }
-                            if (num.tryParse(value) == null) {
-                              return 'Inválido';
-                            }
-                            return null;
-                          },
-                        ),
+                        _buildValorField(meta),
                       ],
                     ],
                   ),
@@ -731,7 +751,7 @@ class _CriarHabitoTarefaPageState extends State<CriarHabitoTarefaPage> {
                   _metas.add(
                     MetaItem(
                       metaVezes: '1',
-                      valor: '1.0',
+                      valor: '1',
                       reiniciaEmQtd: '1',
                       reiniciaEmTipo: 'dias',
                     ),

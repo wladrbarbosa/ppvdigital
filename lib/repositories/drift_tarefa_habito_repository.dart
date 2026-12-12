@@ -18,6 +18,7 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
   });
   final AppDatabase database;
   final TarefaHabitoRepository remoteRepository;
+  final Set<String> _inFlightMutationIds = <String>{};
 
   TarefaHabitosCompanion toCompanion(TarefaHabitoModel model) {
     return TarefaHabitosCompanion.insert(
@@ -55,7 +56,7 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
       usuario: row.usuario,
       concluida: row.concluida,
       arquivado: row.arquivado,
-      agendamento: row.agendamento,
+      agendamento: row.agendamento?.toLocal(),
       duration: row.duration,
       tarefasHabitosQtd: resolvedMetas,
     );
@@ -141,7 +142,7 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
             tipo: item['tipo'] as String,
             metas: List<Map<String, dynamic>>.from(item['metas'] as List),
             agendamento: agendamentoStr != null
-                ? DateTime.parse(agendamentoStr)
+                ? DateTime.parse(agendamentoStr).toLocal()
                 : null,
             duration: item['duration'] as int?,
             arquivado: arquivado,
@@ -159,7 +160,7 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
               item['allExistingQtdRowIds'] as List,
             ),
             agendamento: agendamentoStr != null
-                ? DateTime.parse(agendamentoStr)
+                ? DateTime.parse(agendamentoStr).toLocal()
                 : null,
             duration: item['duration'] as int?,
             arquivado: arquivado,
@@ -218,8 +219,13 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
       );
 
       if (remoteDocs.isNotEmpty || lastSyncedAt == null) {
+        final pendingIds = await _getPendingIds();
         await database.transaction(() async {
           for (final doc in remoteDocs) {
+            if (_inFlightMutationIds.contains(doc.id) ||
+                pendingIds.contains(doc.id)) {
+              continue;
+            }
             await _upsertTarefaHabito(doc);
           }
         });
@@ -600,12 +606,13 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
       'nome': nome,
       'tipo': tipo,
       'metas': metasWithIds,
-      'agendamento': agendamento?.toIso8601String(),
+      'agendamento': agendamento?.toUtc().toIso8601String(),
       'duration': duration,
       'arquivado': arquivado,
       'usuarioId': usuarioId,
     });
 
+    _inFlightMutationIds.add(tempId);
     try {
       await remoteRepository.createTarefaHabito(
         id: tempId,
@@ -628,6 +635,8 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
     } catch (e) {
       log('Failed to create remotely: $e. Saved to offline queue.');
       return true;
+    } finally {
+      _inFlightMutationIds.remove(tempId);
     }
   }
 
@@ -726,12 +735,13 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
       'tipo': tipo,
       'metas': metas,
       'allExistingQtdRowIds': allExistingQtdRowIds,
-      'agendamento': agendamento?.toIso8601String(),
+      'agendamento': agendamento?.toUtc().toIso8601String(),
       'duration': duration,
       'arquivado': arquivado,
       'usuarioId': usuarioId,
     });
 
+    _inFlightMutationIds.add(id);
     try {
       await remoteRepository.updateTarefaHabito(
         id: id,
@@ -754,6 +764,8 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
     } catch (e) {
       log('Failed to update remotely: $e. Saved to offline queue.');
       return true;
+    } finally {
+      _inFlightMutationIds.remove(id);
     }
   }
 
@@ -1086,6 +1098,11 @@ class DriftTarefaHabitoRepository implements TarefaHabitoRepository {
         if (payload.containsKey('id')) mergedPayload['id'] = payload['id'];
 
         if (tableId == Core.tableTarefasEHabitos) {
+          final pendingIds = await _getPendingIds();
+          if (_inFlightMutationIds.contains(rowId) ||
+              pendingIds.contains(rowId)) {
+            return;
+          }
           final model = TarefaHabitoModel.fromMap(mergedPayload);
           await _upsertTarefaHabito(model);
         } else if (tableId == Core.tableHistoricoTarefasHabitos) {

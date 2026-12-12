@@ -1119,7 +1119,7 @@ class _ConfiguracoesModalWidgetState extends State<ConfiguracoesModalWidget> {
                       // Rodapé do Modal com Versão do Seapruma
                       Center(
                         child: Text(
-                          'Seapruma • Versão 0.34.0\nDesign System Pastel & Leveza',
+                          'Seapruma • Versão 0.35.0\nDesign System Pastel & Leveza',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 11,

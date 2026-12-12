@@ -115,6 +115,16 @@ Acompanhamento do desenvolvimento pessoal através da criação e monitoramento 
 - Itens arquivados não aparecem na listagem padrão nem alimentam os cálculos do dashboard ativo.
 - Disponível visualização dedicada de itens arquivados através de botão alternador na tela de listagem de hábitos e tarefas.
 
+#### Agendamento de Tarefas (Ordenação, Temperatura Visual & Sincronização)
+- **Ordenação sem data por último**: ao ordenar a lista de tarefas por `Data de Agendamento` (crescente ou decrescente), tarefas sem data agendada são sempre posicionadas ao final da listagem.
+- **Indicador térmico e pulso de urgência**: o selo de data/hora nos cards de tarefa transita gradualmente na paleta pastel de tons frios (`AppColors.pastelInfo`) para tons quentes (`AppColors.pastelError`) conforme se aproxima do prazo ou entra em atraso, aplicando também a animação pulsante *fade-in / fade-out* proporcional à proximidade do vencimento.
+- **Sincronização segura de fuso horário**: datas de agendamento são serializadas em UTC para o Appwrite e convertidas para horário local na leitura, com proteção contra sobrescrita por eventos Realtime ou sincronizações em segundo plano enquanto há edições em andamento ou pendentes na fila offline.
+
+#### Seletor de Valor de Referência (`ValorReferenciaPickerDialog`)
+- No cadastro/edição de hábitos (positivos ou negativos) e tarefas (`CriarHabitoTarefaPage`), cada meta mantém a digitação direta no campo de valor e oferece um botão de busca (`Usar valor de referência`) que abre uma lista pesquisável para copiar o valor absoluto de referência de qualquer item existente (sem vínculo permanente no banco).
+- Lista ordenada de forma crescente (`Menor → Maior`) por valor absoluto, com busca normalizada (sem acentos) por nome, categoria, tipo, status ou valor, além de filtros rápidos (`Todos`, `Hábitos`, `Tarefas`) e filtro combinável `Ativos` (apenas itens ativos e não concluídos).
+- Diferenciação visual clara por status (`Ativo`, `Concluída` e `Arquivado`) e destaque visual em tons pastéis (`Mesmo valor`, fundo/borda primária pastel e pílula destacada) para todos os hábitos e tarefas que compartilham o mesmo valor absoluto do item em criação/edição.
+
 #### Janelas de Reinício e Frequência de Hábitos
 - Configuração de ciclos de reinício por **dias**, **semanas**, **meses** ou **anos**.
 - Extensão `toTarefaHabitoQtdModelList` calcula automaticamente o total de execuções dentro da janela ativa.

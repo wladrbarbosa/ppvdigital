@@ -53,7 +53,7 @@ class TarefaHabitoModel {
       agendamento: map['agendamento'] != null
           ? (map['agendamento'] is int
                 ? DateTime.fromMillisecondsSinceEpoch(map['agendamento'] as int)
-                : DateTime.tryParse(map['agendamento'].toString()))
+                : DateTime.tryParse(map['agendamento'].toString())?.toLocal())
           : null,
       tarefasHabitosQtd: metas,
       duration: map['duration'] is num

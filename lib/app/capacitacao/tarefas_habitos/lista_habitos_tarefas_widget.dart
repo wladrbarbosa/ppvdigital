@@ -5,8 +5,10 @@ import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:liquid_progress_indicator_v2/liquid_progress_indicator.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:ppvdigital/app/capacitacao/tarefas_habitos/tarefa_agendamento_visual_helper.dart';
 import 'package:ppvdigital/app/capacitacao/tarefas_habitos/tarefas_habitos_controller.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/local/app_database.dart';
 import 'package:ppvdigital/models/tarefas_habitos_model.dart';
 import 'package:ppvdigital/models/tarefas_habitos_qtd_model.dart';
@@ -78,9 +80,11 @@ class ListaHabitosTarefasWidgetState extends State<ListaHabitosTarefasWidget> {
         case TarefaHabitoSortField.nome:
           cmp = a.nome.toLowerCase().compareTo(b.nome.toLowerCase());
         case TarefaHabitoSortField.agendamento:
-          final aDate = a.agendamento ?? DateTime.fromMillisecondsSinceEpoch(0);
-          final bDate = b.agendamento ?? DateTime.fromMillisecondsSinceEpoch(0);
-          cmp = aDate.compareTo(bDate);
+          return TarefaAgendamentoVisualHelper.compareByAgendamento(
+            a,
+            b,
+            ascending: _sortAscending,
+          );
         case TarefaHabitoSortField.categoria:
           final aCat =
               a.tarefasHabitosQtd.firstOrNull?.categoriasTarefasHabitos?.nome ??
@@ -633,14 +637,29 @@ class ListaHabitosTarefasWidgetState extends State<ListaHabitosTarefasWidget> {
                         itemBuilder: (itemContext, index) {
                           final item = list[index];
                           final qtd = item.tarefasHabitosQtd.firstOrNull;
+                          final bool isDark =
+                              Theme.of(itemContext).brightness == Brightness.dark;
+                          final TarefaAgendamentoVisualStyle?
+                              taskScheduleVisual =
+                              (item.tipo == 'tarefa' &&
+                                      item.agendamento != null)
+                                  ? TarefaAgendamentoVisualHelper.evaluate(
+                                      agendamento: item.agendamento!,
+                                      isDark: isDark,
+                                      isConcluida: item.concluida,
+                                      isArquivado: item.arquivado,
+                                    )
+                                  : null;
                           final bool isHabitoNegativo =
                               item.tarefasHabitosQtd.any((q) => q.valor < 0);
                           final double progress = qtd != null
                               ? _calculateCycleProgress(qtd)
                               : 0.0;
-                          final int animDurationMs = (3000 * (1.0 - progress))
-                              .clamp(300, 3000)
-                              .toInt();
+                          final int animDurationMs = item.tipo == 'habito'
+                              ? (3000 * (1.0 - progress))
+                                    .clamp(300, 3000)
+                                    .toInt()
+                              : (taskScheduleVisual?.animDurationMs ?? 3000);
 
                           final bool metaBatida = isHabitoNegativo
                               ? (qtd != null && qtd.vezesPraticado >= qtd.metaVezes)
@@ -648,10 +667,12 @@ class ListaHabitosTarefasWidgetState extends State<ListaHabitosTarefasWidget> {
                                   item.tarefasHabitosQtd.every(
                                     (el) => el.vezesPraticado >= el.metaVezes,
                                   ));
-                          final bool showAnimation = !isHabitoNegativo &&
-                              progress >= 0.25 &&
-                              !metaBatida &&
-                              item.tipo == 'habito';
+                          final bool showAnimation = item.tipo == 'habito'
+                              ? (!isHabitoNegativo &&
+                                  progress >= 0.25 &&
+                                  !metaBatida)
+                              : (taskScheduleVisual != null &&
+                                  taskScheduleVisual.shouldAnimate);
                           final bool isAnimatingOut = _animatingCompletedTaskIds
                               .contains(item.id);
 
@@ -1024,29 +1045,65 @@ class ListaHabitosTarefasWidgetState extends State<ListaHabitosTarefasWidget> {
                                                           if (item.tipo ==
                                                                   'tarefa' &&
                                                               item.agendamento !=
+                                                                  null &&
+                                                              taskScheduleVisual !=
                                                                   null) ...[
-                                                            Row(
-                                                              children: [
-                                                                const Icon(
-                                                                  Icons
-                                                                      .calendar_today,
-                                                                  size: 11.0,
-                                                                  color: Colors
-                                                                      .black54,
-                                                                ),
-                                                                const SizedBox(
-                                                                  width: 4.0,
-                                                                ),
-                                                                Text(
-                                                                  '${item.agendamento!.day.toString().padLeft(2, '0')}/${item.agendamento!.month.toString().padLeft(2, '0')} ${item.agendamento!.hour.toString().padLeft(2, '0')}:${item.agendamento!.minute.toString().padLeft(2, '0')}',
-                                                                  style: const TextStyle(
-                                                                    fontSize:
-                                                                        10.0,
-                                                                    color: Colors
-                                                                        .white54,
+                                                            Builder(
+                                                              builder: (_) {
+                                                                final localDate = item
+                                                                    .agendamento!
+                                                                    .toLocal();
+                                                                final formatted =
+                                                                    '${localDate.day.toString().padLeft(2, '0')}/${localDate.month.toString().padLeft(2, '0')} ${localDate.hour.toString().padLeft(2, '0')}:${localDate.minute.toString().padLeft(2, '0')}';
+                                                                return Container(
+                                                                  key: ValueKey(
+                                                                    'task_agendamento_badge_${item.id}',
                                                                   ),
-                                                                ),
-                                                              ],
+                                                                  padding: const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        AppSpacing.xs +
+                                                                            AppSpacing.xxs,
+                                                                    vertical:
+                                                                        AppSpacing.xxs,
+                                                                  ),
+                                                                  decoration: BoxDecoration(
+                                                                    color: taskScheduleVisual
+                                                                        .backgroundColor,
+                                                                    borderRadius:
+                                                                        AppRadius.roundedSm,
+                                                                    border: Border.all(
+                                                                      color: taskScheduleVisual
+                                                                          .borderColor,
+                                                                    ),
+                                                                  ),
+                                                                  child: Row(
+                                                                    mainAxisSize:
+                                                                        MainAxisSize.min,
+                                                                    children: [
+                                                                      Icon(
+                                                                        taskScheduleVisual.isOverdue
+                                                                            ? Icons.event_busy_rounded
+                                                                            : Icons.calendar_today,
+                                                                        size: 11.0,
+                                                                        color: taskScheduleVisual
+                                                                            .foregroundColor,
+                                                                      ),
+                                                                      const SizedBox(
+                                                                        width: AppSpacing.xs,
+                                                                      ),
+                                                                      Text(
+                                                                        formatted,
+                                                                        style: TextStyle(
+                                                                          fontSize: 10.0,
+                                                                          fontWeight: FontWeight.w600,
+                                                                          color: taskScheduleVisual
+                                                                              .foregroundColor,
+                                                                        ),
+                                                                      ),
+                                                                    ],
+                                                                  ),
+                                                                );
+                                                              },
                                                             ),
                                                           ],
                                                           const SizedBox(

@@ -154,7 +154,7 @@ extension TarefasHabitosTransformDocumentList on List<Row> {
           tipo: (e1.data['tipo'] as String?) ?? '',
           agendamento: DateTime.tryParse(
             (e1.data['agendamento'] as String?) ?? '',
-          ),
+          )?.toLocal(),
           concluida: isConcluida,
           arquivado: isArquivado,
           tarefasHabitosQtd: (e1.data['tarefasHabitosQtds'] as List<dynamic>?)
