@@ -63,6 +63,7 @@ O módulo financeiro permite controlar contas, categorias, lançamentos individu
 - Cálculo automático das datas de competência de cada parcela com tratamento para anos bissextos e bordas de meses.
 - Permite número fixo de parcelas (`totalParcelas`) ou recorrência indeterminada (`fimRecorrencia`).
 - Atualizações em série (`current_and_future` e `all`) suportam expansão dinâmica de parcelamento (criando automaticamente parcelas faltantes nos meses subsequentes) e redução (removendo parcelas excedentes), mantendo a integridade de datas, descrições, categorias, contas e divisões.
+- Edições individuais (`only_current`) desprendem a parcela da série de recorrência preservando o sufixo `(Parcela x/y)` na descrição da transação.
 
 #### Métricas Mensais e Consolidação
 - **`saldoAnterior`**: Soma das transações consolidadas ocorridas estritamente antes do mês selecionado.

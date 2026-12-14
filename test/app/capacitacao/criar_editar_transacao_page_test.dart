@@ -550,4 +550,90 @@ void main() {
       expect(find.text('Eu devo repassar'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'Edição individual ("Apenas esta") via formulário desprende parcela preservando sufixo (Parcela 2/3)',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final conta = ContaModel(
+        id: 'acc1',
+        name: 'Nubank',
+        saldoAtual: 500.0,
+        userId: 'user123',
+      );
+      final rec = TransacaoRecorrenciaModel(
+        id: 'rec_orig',
+        tipoRecorrencia: 'mês',
+        frequencia: 1,
+        totalParcelas: 3,
+        parcelaInicio: 1,
+      );
+      final t2 = TransacaoModel(
+        id: 't2',
+        descricao: 'Curso Flutter (Parcela 2/3)',
+        valor: 200.0,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 8, 10),
+        conta: conta,
+        consolidada: false,
+        recorrencia: rec,
+        divisoes: const [],
+      );
+
+      mobx.runInAction(() {
+        financasController.contasList.add(conta);
+        financasController.transacoesList.add(t2);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute<bool>(
+                      builder: (_) => Scaffold(
+                        body: CriarEditarTransacaoPage(editingItem: t2),
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Abrir'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Abrir'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Valor (R\$)'),
+        '250',
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Salvar'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Apenas esta'), findsOneWidget);
+      await tester.tap(find.text('Apenas esta'));
+      await tester.pumpAndSettle();
+
+      expect(mockRepo.capturedBatches, hasLength(1));
+      final updateOp = mockRepo.capturedBatches.first.firstWhere(
+        (op) => op['action'] == 'update' && op['rowId'] == 't2',
+      );
+      final updateData = updateOp['data'] as Map<String, dynamic>;
+      expect(updateData['recorrencia'], isNull);
+      expect(updateData['descricao'], 'Curso Flutter (Parcela 2/3)');
+      expect(updateData['valor'], 250.0);
+    },
+  );
 }

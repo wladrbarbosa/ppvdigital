@@ -878,14 +878,19 @@ class FinancasController {
         }
       } else if (original.recorrencia != null && optionRecorrencia != null) {
         if (optionRecorrencia == 'only_current') {
+          final parcelSuffixRegex = RegExp(
+            r'^(.*?)\s*(\(Parcela\s+\d+/\d+\))$',
+          );
+          final trimmedDesc = descricao.trim();
+
           // Check if ONLY consolidada status was changed
           String cleanDesc(String d) {
-            final m = RegExp(r'^(.*)\s\(Parcela\s\d+/\d+\)$').firstMatch(d);
-            return m != null ? m.group(1)! : d;
+            final m = parcelSuffixRegex.firstMatch(d.trim());
+            return m != null ? m.group(1)!.trim() : d.trim();
           }
 
           final bool isOnlyConsolidationChanged =
-              cleanDesc(descricao) == cleanDesc(original.descricao) &&
+              cleanDesc(trimmedDesc) == cleanDesc(original.descricao) &&
               (valor - original.valor).abs() < 0.001 &&
               tipo == original.tipo &&
               dataCompetencia.isAtSameMomentAs(original.dataCompetencia) &&
@@ -899,12 +904,22 @@ class FinancasController {
             updatedRecId = original.recorrencia?.id;
           } else {
             updatedRecId = null;
-            // Strip any suffix for single edited transaction split off from recurrence
-            final match = RegExp(r'^(.*)\s\(Parcela\s\d+/\d+\)$')
-                .firstMatch(descricao);
-            if (match != null) {
-              newMainDesc = match.group(1)!;
-            }
+          }
+
+          final origSuffixMatch = parcelSuffixRegex.firstMatch(
+            original.descricao.trim(),
+          );
+          final String? originalParcelSuffix = origSuffixMatch?.group(2);
+          final bool inputHasParcelSuffix = parcelSuffixRegex.hasMatch(
+            trimmedDesc,
+          );
+
+          if (originalParcelSuffix != null && !inputHasParcelSuffix) {
+            newMainDesc = trimmedDesc.isEmpty
+                ? originalParcelSuffix
+                : '$trimmedDesc $originalParcelSuffix';
+          } else {
+            newMainDesc = trimmedDesc;
           }
         } else {
           final allRecTrans = await repository.getRecurrenceSeries(

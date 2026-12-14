@@ -754,6 +754,222 @@ void main() {
       });
     });
 
+    group('Recorrencia: edição individual (only_current) e preservação de sufixo', () {
+      test('Alteração individual de valor com descrição já contendo (Parcela 2/3) desprende mantendo sufixo sem duplicar', () async {
+        final rec = TransacaoRecorrenciaModel(
+          id: 'rec_orig',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+          totalParcelas: 3,
+          parcelaInicio: 1,
+        );
+        final t2 = TransacaoModel(
+          id: 't2',
+          descricao: 'Curso Flutter (Parcela 2/3)',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          consolidada: false,
+          recorrencia: rec,
+          divisoes: [],
+        );
+        controller.transacoesList.add(t2);
+
+        final success = await controller.updateTransacao(
+          id: 't2',
+          descricao: 'Curso Flutter (Parcela 2/3)',
+          valor: 200.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          contaId: null,
+          contaDestinoId: null,
+          consolidada: false,
+          categoriaId: null,
+          divisao: [],
+          optionRecorrencia: 'only_current',
+        );
+
+        expect(success, isTrue);
+        final updateT2 = mockRepo.executedBatches.firstWhere(
+          (op) => op['action'] == 'update' && op['rowId'] == 't2',
+        );
+        final data = updateT2['data'] as Map<String, dynamic>;
+        expect(data['recorrencia'], isNull);
+        expect(data['descricao'], 'Curso Flutter (Parcela 2/3)');
+      });
+
+      test('Alteração individual de valor com descrição sem sufixo (fluxo UI) desprende e preserva (Parcela 2/3)', () async {
+        final rec = TransacaoRecorrenciaModel(
+          id: 'rec_orig',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+          totalParcelas: 3,
+          parcelaInicio: 1,
+        );
+        final t2 = TransacaoModel(
+          id: 't2',
+          descricao: 'Curso Flutter (Parcela 2/3)',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          consolidada: false,
+          recorrencia: rec,
+          divisoes: [],
+        );
+        controller.transacoesList.add(t2);
+
+        final success = await controller.updateTransacao(
+          id: 't2',
+          descricao: 'Curso Flutter',
+          valor: 200.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          contaId: null,
+          contaDestinoId: null,
+          consolidada: false,
+          categoriaId: null,
+          divisao: [],
+          optionRecorrencia: 'only_current',
+        );
+
+        expect(success, isTrue);
+        final updateT2 = mockRepo.executedBatches.firstWhere(
+          (op) => op['action'] == 'update' && op['rowId'] == 't2',
+        );
+        final data = updateT2['data'] as Map<String, dynamic>;
+        expect(data['recorrencia'], isNull);
+        expect(data['descricao'], 'Curso Flutter (Parcela 2/3)');
+      });
+
+      test('Alteração individual do nome base sem sufixo desprende e concatena (Parcela 2/3)', () async {
+        final rec = TransacaoRecorrenciaModel(
+          id: 'rec_orig',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+          totalParcelas: 3,
+          parcelaInicio: 1,
+        );
+        final t2 = TransacaoModel(
+          id: 't2',
+          descricao: 'Curso Flutter (Parcela 2/3)',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          consolidada: false,
+          recorrencia: rec,
+          divisoes: [],
+        );
+        controller.transacoesList.add(t2);
+
+        final success = await controller.updateTransacao(
+          id: 't2',
+          descricao: 'Curso Flutter Pro',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          contaId: null,
+          contaDestinoId: null,
+          consolidada: false,
+          categoriaId: null,
+          divisao: [],
+          optionRecorrencia: 'only_current',
+        );
+
+        expect(success, isTrue);
+        final updateT2 = mockRepo.executedBatches.firstWhere(
+          (op) => op['action'] == 'update' && op['rowId'] == 't2',
+        );
+        final data = updateT2['data'] as Map<String, dynamic>;
+        expect(data['recorrencia'], isNull);
+        expect(data['descricao'], 'Curso Flutter Pro (Parcela 2/3)');
+      });
+
+      test('Alteração apenas de consolidada com descrição sem sufixo mantém vínculo e preserva (Parcela 2/3)', () async {
+        final rec = TransacaoRecorrenciaModel(
+          id: 'rec_orig',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+          totalParcelas: 3,
+          parcelaInicio: 1,
+        );
+        final t2 = TransacaoModel(
+          id: 't2',
+          descricao: 'Curso Flutter (Parcela 2/3)',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          consolidada: false,
+          recorrencia: rec,
+          divisoes: [],
+        );
+        controller.transacoesList.add(t2);
+
+        final success = await controller.updateTransacao(
+          id: 't2',
+          descricao: 'Curso Flutter',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          contaId: null,
+          contaDestinoId: null,
+          consolidada: true,
+          categoriaId: null,
+          divisao: [],
+          optionRecorrencia: 'only_current',
+        );
+
+        expect(success, isTrue);
+        final updateT2 = mockRepo.executedBatches.firstWhere(
+          (op) => op['action'] == 'update' && op['rowId'] == 't2',
+        );
+        final data = updateT2['data'] as Map<String, dynamic>;
+        expect(data['recorrencia'], 'rec_orig');
+        expect(data['consolidada'], isTrue);
+        expect(data['descricao'], 'Curso Flutter (Parcela 2/3)');
+      });
+
+      test('Alteração individual em recorrência indeterminada sem sufixo desprende sem adicionar sufixo', () async {
+        final rec = TransacaoRecorrenciaModel(
+          id: 'rec_inf',
+          tipoRecorrencia: 'mês',
+          frequencia: 1,
+        );
+        final t2 = TransacaoModel(
+          id: 't2_inf',
+          descricao: 'Aluguel',
+          valor: 1200.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          consolidada: false,
+          recorrencia: rec,
+          divisoes: [],
+        );
+        controller.transacoesList.add(t2);
+
+        final success = await controller.updateTransacao(
+          id: 't2_inf',
+          descricao: 'Aluguel',
+          valor: 1300.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 8, 10),
+          contaId: null,
+          contaDestinoId: null,
+          consolidada: false,
+          categoriaId: null,
+          divisao: [],
+          optionRecorrencia: 'only_current',
+        );
+
+        expect(success, isTrue);
+        final updateT2 = mockRepo.executedBatches.firstWhere(
+          (op) => op['action'] == 'update' && op['rowId'] == 't2_inf',
+        );
+        final data = updateT2['data'] as Map<String, dynamic>;
+        expect(data['recorrencia'], isNull);
+        expect(data['descricao'], 'Aluguel');
+      });
+    });
+
     group('Divisão Unificada e Devedor/Credor', () {
       late ContaModel conta;
       late ContatoModel userContato;
