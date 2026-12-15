@@ -71,6 +71,8 @@ class Core {
   static const String tableTransacaoRecorrencias = 'transacao_recorrencia';
   static const String tableDivisaoTransacoes = 'divisao_transacoes';
   static const String tableContatos = 'contatos';
+  static const String tableCartoesCredito = 'cartoes_credito';
+  static const String tableFaturas = 'faturas';
 
   static Client client = Client().setEndpoint(endpoint).setProject(projectId);
   static Databases databases = Databases(client);
