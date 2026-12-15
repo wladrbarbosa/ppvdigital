@@ -2,6 +2,7 @@
 // ignore_for_file: always_use_package_imports
 
 import 'package:ppvdigital/app/app_page.dart' as a0;
+import 'package:ppvdigital/app/capacitacao/criar_editar_cartao_page.dart' as a16;
 import 'package:ppvdigital/app/capacitacao/criar_editar_categoria_page.dart' as a13;
 import 'package:ppvdigital/app/capacitacao/criar_editar_categoria_transacao_page.dart' as a4;
 import 'package:ppvdigital/app/capacitacao/criar_editar_conta_page.dart' as a2;
@@ -37,6 +38,11 @@ List<RouteEntity> get routes => [
     key: '/capacitacao/criar_editar_conta',
     uri: Uri.parse('/capacitacao/criar_editar_conta'),
     routeBuilder: a2.routeBuilder,
+  ),
+  RouteEntity(
+    key: '/capacitacao/criar_editar_cartao',
+    uri: Uri.parse('/capacitacao/criar_editar_cartao'),
+    routeBuilder: a16.routeBuilder,
   ),
   RouteEntity(
     key: '/capacitacao/criar_editar_contato',
@@ -131,6 +137,7 @@ const routePaths = (
   capacitacao: (
     path: '/capacitacao',
     criarEditarConta: '/capacitacao/criar_editar_conta',
+    criarEditarCartao: '/capacitacao/criar_editar_cartao',
     criarEditarContato: '/capacitacao/criar_editar_contato',
     criarEditarCategoriaTransacao:
         '/capacitacao/criar_editar_categoria_transacao',
