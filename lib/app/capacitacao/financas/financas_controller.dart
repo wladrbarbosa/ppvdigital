@@ -147,6 +147,16 @@ class FinancasController {
     }, name: 'loadDocuments');
   }
 
+  /// Sincroniza transações e faturas de um mês específico sob demanda sem alterar
+  /// o mês selecionado globalmente ou recriar streams ativos.
+  Future<void> syncMonth(DateTime targetMonth) async {
+    final String user = await _resolveCurrentUserId();
+    await _syncRemoteDataInBackground(
+      user,
+      DateTime(targetMonth.year, targetMonth.month),
+    );
+  }
+
   Future<void> _subscribeToStreams(String user, DateTime targetMonth) async {
     _contatosSub?.cancel();
     _contatosSub = repository.watchContatos(usuarioId: user).listen((data) {

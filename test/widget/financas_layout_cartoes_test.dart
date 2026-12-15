@@ -432,4 +432,65 @@ void main() {
       expect(find.text('Pix Aluguel'), findsNothing);
     },
   );
+
+  testWidgets(
+    'Aba Cartões exibe seletor de mês sem overflow em 360x720 e permite navegar para faturas futuras',
+    (tester) async {
+      final futureMonth = DateTime(now.year, now.month + 2);
+      final futureVenc = DateTime(futureMonth.year, futureMonth.month, 10);
+      final futureFech = DateTime(futureMonth.year, futureMonth.month, 3);
+      final fatFutura = FaturaModel(
+        id: 'fat_nu_futura',
+        userId: 'u1',
+        cartaoId: cardNu.id,
+        ano: futureMonth.year,
+        mes: futureMonth.month,
+        dataFechamento: futureFech,
+        dataVencimento: futureVenc,
+        valorTotal: 780.0,
+      );
+      final txFutura = TransacaoModel(
+        id: 'tx_nu_futura',
+        descricao: 'Viagem Parcelada Futura',
+        valor: 780.0,
+        tipo: 'despesa',
+        dataCompetencia: futureVenc,
+        dataCompra: now,
+        cartaoCredito: cardNu,
+        fatura: fatFutura,
+        consolidada: false,
+        divisoes: const [],
+      );
+      repo.faturas.add(fatFutura);
+      repo.transacoes.add(txFutura);
+
+      tester.view.physicalSize = const Size(360, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await controller.saveFinancasFilters({'tabIndex': 3});
+      await tester.pumpWidget(
+        const MediaQuery(
+          data: MediaQueryData(size: Size(360, 720)),
+          child: MaterialApp(home: FinancasLayout()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('Próximo mês').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Próximo mês').hitTestable());
+      await tester.pump();
+      await tester.tap(find.byTooltip('Próximo mês').hitTestable());
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      final mesFmt =
+          '${futureMonth.month.toString().padLeft(2, '0')}/${futureMonth.year}';
+      expect(find.text('Fatura $mesFmt'), findsWidgets);
+      expect(find.textContaining('780,00'), findsWidgets);
+    },
+  );
 }

@@ -11,11 +11,43 @@ import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/enums.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
+import 'package:ppvdigital/repositories/financas_repository.dart';
+
+class _FakeMigracaoRepo implements FinancasRepository {
+  _FakeMigracaoRepo(this.transacoes);
+
+  final List<TransacaoModel> transacoes;
+  final List<bool> getTransacoesForceLocalCalls = [];
+
+  @override
+  Future<List<TransacaoModel>> getTransacoes({
+    required String usuarioId,
+    required List<String> contaIds,
+    List<String> cartaoIds = const [],
+    DateTime? targetMonth,
+    DateTime? beforeDate,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async {
+    getTransacoesForceLocalCalls.add(forceLocal);
+    return transacoes
+        .where(
+          (t) =>
+              contaIds.contains(t.conta?.id) ||
+              contaIds.contains(t.contaDestino?.id),
+        )
+        .toList();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 class _FakeMigracaoController implements FinancasController {
   _FakeMigracaoController({
     required List<ContaModel> contas,
     required List<TransacaoModel> transacoes,
+    this.customRepository,
     this.resultadoRetorno = const MigracaoContaResultado(
       sucesso: true,
       faturasCriadas: 2,
@@ -27,6 +59,8 @@ class _FakeMigracaoController implements FinancasController {
       _transacoes.addAll(transacoes);
     });
   }
+
+  final FinancasRepository? customRepository;
 
   final mobx.ObservableList<ContaModel> _contas =
       mobx.ObservableList<ContaModel>();
@@ -46,6 +80,10 @@ class _FakeMigracaoController implements FinancasController {
 
   @override
   List<TransacaoModel> get transacoesList => _transacoes;
+
+  @override
+  FinancasRepository get repository =>
+      customRepository ?? _FakeMigracaoRepo(const []);
 
   @override
   Future<MigracaoContaResultado> migrarContaParaCartao({
@@ -469,6 +507,50 @@ void main() {
         controller.migratedFaturasPassadasComoPagas,
         equals({'2024-10', '2024-11'}),
       );
+    },
+  );
+
+  testWidgets(
+    'Busca transações futuras com forceLocal false quando transacoesDaConta não é informado',
+    (tester) async {
+      final txFuturaRemota = TransacaoModel(
+        id: 'tx_fut_remote',
+        descricao: 'Parcela Futura 2029',
+        valor: 890.0,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2029, 12, 15),
+        conta: contaLegada,
+        consolidada: false,
+        divisoes: const [],
+      );
+      final fakeRepo = _FakeMigracaoRepo([txFuturaRemota]);
+      final controller = _FakeMigracaoController(
+        contas: [contaLegada, contaCorrente],
+        transacoes: const [],
+        customRepository: fakeRepo,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: MigrarContaCartaoDialog(
+                contaOrigem: contaLegada,
+                controller: controller,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fakeRepo.getTransacoesForceLocalCalls, contains(false));
+
+      await tester.tap(find.byKey(const Key('migrar_avancar_previa_button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('12/2029 • 1 item(ns)'), findsOneWidget);
+      expect(find.textContaining('890,00'), findsWidgets);
     },
   );
 }

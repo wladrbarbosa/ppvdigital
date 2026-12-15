@@ -2228,62 +2228,65 @@ class _FinancasLayoutState extends State<FinancasLayout>
           });
         final faturas = Core.financasController.faturasList.toList();
         final allTransacoes = Core.financasController.transacoesList.toList();
+        final bool isSyncing = Core.financasController.isSyncing;
 
+        final Widget bodyContent;
         if (cartoes.isEmpty) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.credit_card_off_outlined,
-                    size: 48,
-                    color: isDark
-                        ? AppColors.textSecondaryDark
-                        : AppColors.textSecondaryLight,
-                  ),
-                  const SizedBox(height: AppSpacing.mdSm),
-                  Text(
-                    'Nenhum cartão de crédito cadastrado.',
-                    style: textTheme.titleMedium,
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      Routefly.pushNavigate(
-                        routePaths.capacitacao.criarEditarCartao,
-                        arguments: Routefly.currentUri.path,
-                      );
-                    },
-                    icon: const Icon(Icons.add_card_rounded),
-                    label: const Text('Cadastrar Cartão'),
-                  ),
-                ],
+          if (snapshot.connectionState == ConnectionState.waiting ||
+              isSyncing) {
+            bodyContent = const Center(child: CircularProgressIndicator());
+          } else {
+            bodyContent = Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.credit_card_off_outlined,
+                      size: 48,
+                      color: isDark
+                          ? AppColors.textSecondaryDark
+                          : AppColors.textSecondaryLight,
+                    ),
+                    const SizedBox(height: AppSpacing.mdSm),
+                    Text(
+                      'Nenhum cartão de crédito cadastrado.',
+                      style: textTheme.titleMedium,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        Routefly.pushNavigate(
+                          routePaths.capacitacao.criarEditarCartao,
+                          arguments: Routefly.currentUri.path,
+                        );
+                      },
+                      icon: const Icon(Icons.add_card_rounded),
+                      label: const Text('Cadastrar Cartão'),
+                    ),
+                  ],
+                ),
               ),
+            );
+          }
+        } else {
+          bodyContent = GridView.builder(
+            padding: const EdgeInsets.only(
+              left: AppSpacing.md,
+              right: AppSpacing.md,
+              top: AppSpacing.md,
+              bottom: 80.0,
             ),
-          );
-        }
-
-        return GridView.builder(
-          padding: const EdgeInsets.only(
-            left: AppSpacing.md,
-            right: AppSpacing.md,
-            top: AppSpacing.md,
-            bottom: 80.0,
-          ),
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 480,
-            crossAxisSpacing: AppSpacing.md,
-            mainAxisSpacing: AppSpacing.md,
-            mainAxisExtent: 204,
-          ),
-          itemCount: cartoes.length,
-          itemBuilder: (context, index) {
+            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: 480,
+              crossAxisSpacing: AppSpacing.md,
+              mainAxisSpacing: AppSpacing.md,
+              mainAxisExtent: 204,
+            ),
+            itemCount: cartoes.length,
+            itemBuilder: (context, index) {
             final card = cartoes[index];
             final Color cardAccent = card.cor ?? AppColors.primaryLight;
             final matchingFaturas = faturas.where(
@@ -2504,6 +2507,19 @@ class _FinancasLayoutState extends State<FinancasLayout>
               ),
             );
           },
+          );
+        }
+
+        return Column(
+          children: [
+            SeletorMesWidget(
+              selectedMonth: _selectedMonth,
+              onMonthChanged: _onMonthChanged,
+            ),
+            if (isSyncing || _isMonthChanging)
+              const LinearProgressIndicator(minHeight: 2),
+            Expanded(child: bodyContent),
+          ],
         );
       },
     );

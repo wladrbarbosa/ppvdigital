@@ -78,6 +78,19 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
     super.initState();
     final base = widget.initialMonth ?? DateTime.now();
     _selectedMonth = DateTime(base.year, base.month);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _syncSelectedMonth();
+      }
+    });
+  }
+
+  Future<void> _syncSelectedMonth() async {
+    try {
+      await _controller.syncMonth(_selectedMonth);
+    } catch (_) {
+      // Ignora falhas de rede em ambiente offline ou controllers de teste parciais.
+    }
   }
 
   CartaoCreditoModel _resolveLiveCartao() {
@@ -427,6 +440,7 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
     return Observer(
       builder: (context) {
         final liveCartao = _resolveLiveCartao();
+        final bool isSyncing = _controller.isSyncing;
         final persistedFatura = _findPersistedFatura(liveCartao.id);
         final rawDisplayFatura = _resolveDisplayFatura(
           liveCartao,
@@ -581,6 +595,7 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
                                 _selectedMonth.month - 1,
                               );
                             });
+                            _syncSelectedMonth();
                           },
                         ),
                         IconButton(
@@ -594,6 +609,7 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
                             setState(() {
                               _selectedMonth = DateTime(now.year, now.month);
                             });
+                            _syncSelectedMonth();
                           },
                         ),
                       ],
@@ -615,11 +631,17 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
                             _selectedMonth.month + 1,
                           );
                         });
+                        _syncSelectedMonth();
                       },
                     ),
                   ],
                 ),
               ),
+              if (isSyncing)
+                const Padding(
+                  padding: EdgeInsets.only(top: AppSpacing.xs),
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
               const SizedBox(height: AppSpacing.mdSm),
               Flexible(
                 child: SingleChildScrollView(
@@ -814,7 +836,12 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
                         style: textTheme.titleMedium,
                       ),
                       const SizedBox(height: AppSpacing.sm),
-                      if (compras.isEmpty)
+                      if (compras.isEmpty && isSyncing)
+                        const Padding(
+                          padding: EdgeInsets.all(AppSpacing.lg),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (compras.isEmpty)
                         Container(
                           padding: const EdgeInsets.all(AppSpacing.lg),
                           decoration: AppDecorations.card(

@@ -19,6 +19,7 @@ class _FakeFaturaModalController implements FinancasController {
     required List<FaturaModel> faturas,
     required List<TransacaoModel> transacoes,
     required List<ContaModel> contas,
+    this.isSyncing = false,
   }) {
     mobx.runInAction(() {
       _cartoes.addAll(cartoes);
@@ -36,6 +37,9 @@ class _FakeFaturaModalController implements FinancasController {
       mobx.ObservableList<TransacaoModel>();
   final mobx.ObservableList<ContaModel> _contas =
       mobx.ObservableList<ContaModel>();
+  @override
+  final bool isSyncing;
+  final List<DateTime> syncedMonths = [];
 
   String? lastPaidFaturaId;
   String? lastPaidContaId;
@@ -57,6 +61,11 @@ class _FakeFaturaModalController implements FinancasController {
 
   @override
   List<ContaModel> get contasList => _contas;
+
+  @override
+  Future<void> syncMonth(DateTime targetMonth) async {
+    syncedMonths.add(DateTime(targetMonth.year, targetMonth.month));
+  }
 
   @override
   Future<bool> registrarPagamentoFatura({
@@ -423,6 +432,54 @@ void main() {
 
       expect(find.text('Farmácia Sem Fatura na Lista'), findsOneWidget);
       expect(find.textContaining('99,90'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'Navegar para próxima fatura aciona syncMonth para sincronizar fatura futura',
+    (tester) async {
+      final controller = _FakeFaturaModalController(
+        cartoes: [cartao],
+        faturas: [fatDez],
+        transacoes: [txDezCompra],
+        contas: [contaNu],
+      );
+
+      await tester.pumpWidget(buildModalApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Próxima fatura'));
+      await tester.pumpAndSettle();
+
+      expect(
+        controller.syncedMonths.any((m) => m.year == 2027 && m.month == 1),
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'Exibe carregamento sem mensagem de vazio quando isSyncing é true',
+    (tester) async {
+      final controller = _FakeFaturaModalController(
+        cartoes: [cartao],
+        faturas: const [],
+        transacoes: const [],
+        contas: [contaNu],
+        isSyncing: true,
+      );
+
+      await tester.pumpWidget(buildModalApp(controller: controller));
+      await tester.pump();
+
+      expect(
+        find.byWidgetPredicate(
+          (w) => w is LinearProgressIndicator && w.value == null,
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('Nenhuma compra lançada nesta fatura.'), findsNothing);
     },
   );
 }

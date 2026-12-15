@@ -28,6 +28,7 @@ class _InMemoryFinancasRepo implements FinancasRepository {
   final List<Map<String, dynamic>> executedBatches = [];
   final List<List<Map<String, dynamic>>> batchCalls = [];
   final List<String> lastRequestedCartaoIds = [];
+  final List<DateTime?> lastRequestedTargetMonths = [];
   bool simulateEmptyCartaoIdOnCreateFatura = false;
 
   final _cartoesCtrl = StreamController<List<CartaoCreditoModel>>.broadcast();
@@ -240,6 +241,7 @@ class _InMemoryFinancasRepo implements FinancasRepository {
     lastRequestedCartaoIds
       ..clear()
       ..addAll(cartaoIds);
+    lastRequestedTargetMonths.add(targetMonth);
     return List.from(transacoes);
   }
 
@@ -999,6 +1001,67 @@ void main() {
           (c) => c.id == contaBancariaInicial.id,
         );
         expect(bancoDepois.saldoAtual, closeTo(saldoInicialBanco, 0.001));
+      },
+    );
+
+    test(
+      'syncMonth sincroniza mês futuro de cartões e faturas sob demanda',
+      () async {
+        final futureMonth = DateTime(2027, 3);
+        repo.cartoes.add(
+          CartaoCreditoModel(
+            id: 'card_fut',
+            userId: 'u1',
+            nome: 'Cartão Futuro',
+          ),
+        );
+        repo.faturas.add(
+          FaturaModel(
+            id: 'fat_fut_mar',
+            userId: 'u1',
+            cartaoId: 'card_fut',
+            ano: 2027,
+            mes: 3,
+            dataFechamento: DateTime(2027, 3, 3),
+            dataVencimento: DateTime(2027, 3, 10),
+            valorTotal: 550.0,
+          ),
+        );
+        repo.transacoes.add(
+          TransacaoModel(
+            id: 'tx_fut_mar',
+            descricao: 'Compra Março 2027',
+            valor: 550.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2027, 3, 10),
+            dataCompra: DateTime(2027, 2, 20),
+            cartaoCredito: repo.cartoes.first,
+            fatura: repo.faturas.first,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        );
+
+        await controller.loadDocuments(selectedMonth: DateTime(2026, 12));
+        repo.lastRequestedTargetMonths.clear();
+
+        await controller.syncMonth(futureMonth);
+
+        expect(
+          repo.lastRequestedTargetMonths.any(
+            (m) => m != null && m.year == 2027 && m.month == 3,
+          ),
+          isTrue,
+        );
+        expect(repo.lastRequestedCartaoIds, contains('card_fut'));
+        expect(
+          controller.transacoesList.any((t) => t.id == 'tx_fut_mar'),
+          isTrue,
+        );
+        expect(
+          controller.faturasList.any((f) => f.id == 'fat_fut_mar'),
+          isTrue,
+        );
       },
     );
   });

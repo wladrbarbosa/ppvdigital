@@ -72,6 +72,7 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
   Color _selectedColor = AppColors.customizablePastelColors.first;
   bool _excluirContaAntiga = true;
   bool _isExecuting = false;
+  bool _isLoadingTransactions = false;
 
   late List<TransacaoModel> _todasTransacoesConta;
   MigracaoCartaoPlano? _plano;
@@ -99,7 +100,8 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
     }
 
     if (widget.transacoesDaConta == null) {
-      _loadLocalAccountTransactions();
+      _isLoadingTransactions = true;
+      _loadAccountTransactions();
     }
   }
 
@@ -116,13 +118,22 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
         .toList();
   }
 
-  Future<void> _loadLocalAccountTransactions() async {
+  Future<void> _loadAccountTransactions() async {
     try {
-      final txs = await _controller.repository.getTransacoes(
-        usuarioId: widget.contaOrigem.userId,
-        contaIds: [widget.contaOrigem.id],
-        forceLocal: true,
-      );
+      List<TransacaoModel> txs;
+      try {
+        // Busca completa remotamente (forceLocal padrão = false) para incluir faturas futuras.
+        txs = await _controller.repository.getTransacoes(
+          usuarioId: widget.contaOrigem.userId,
+          contaIds: [widget.contaOrigem.id],
+        );
+      } catch (_) {
+        txs = await _controller.repository.getTransacoes(
+          usuarioId: widget.contaOrigem.userId,
+          contaIds: [widget.contaOrigem.id],
+          forceLocal: true,
+        );
+      }
       if (!mounted) return;
       final merged = <String, TransacaoModel>{
         for (final t in _todasTransacoesConta) t.id: t,
@@ -135,10 +146,23 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
             _todasTransacoesConta,
           );
           _diaVencimentoController.text = day.toString();
+        } else if (_step == 1) {
+          final card = _buildConfiguredCard();
+          _plano = CartaoFaturaService.planejarMigracaoContaParaCartao(
+            contaOrigem: widget.contaOrigem,
+            todasTransacoesDaConta: _todasTransacoesConta,
+            cartaoConfigurado: card,
+          );
         }
       });
     } catch (_) {
       // Silencioso em fakes parciais ou ambiente offline
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingTransactions = false;
+        });
+      }
     }
   }
 
@@ -344,6 +368,8 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
           Divider(
             color: isDark ? AppColors.dividerDark : AppColors.dividerLight,
           ),
+          if (_isLoadingTransactions)
+            const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: AppSpacing.sm),
           Flexible(
             child: SingleChildScrollView(
@@ -975,7 +1001,7 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
           ),
           ElevatedButton.icon(
             key: const Key('migrar_avancar_previa_button'),
-            onPressed: _goToPreview,
+            onPressed: _isLoadingTransactions ? null : _goToPreview,
             icon: const Icon(Icons.arrow_forward_rounded, size: 18),
             label: const Text('Avançar para Prévia'),
           ),
