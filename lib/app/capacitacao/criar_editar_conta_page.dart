@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
+import 'package:ppvdigital/app/capacitacao/financas/widgets/migrar_conta_cartao_dialog.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/design_system/design_system.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/routes.g.dart';
 import 'package:ppvdigital/util.dart';
@@ -43,10 +46,16 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
 }
 
 class CriarEditarContaPage extends StatefulWidget {
-  const CriarEditarContaPage({super.key, this.editingItem, this.lastRoute});
+  const CriarEditarContaPage({
+    super.key,
+    this.editingItem,
+    this.lastRoute,
+    this.controller,
+  });
 
   final ContaModel? editingItem;
   final String? lastRoute;
+  final FinancasController? controller;
 
   @override
   State<CriarEditarContaPage> createState() => _CriarEditarContaPageState();
@@ -57,6 +66,9 @@ class _CriarEditarContaPageState extends State<CriarEditarContaPage> {
   final _nomeController = TextEditingController();
   final _saldoController = TextEditingController(text: '0,00');
   bool _isLoading = false;
+
+  FinancasController get _controller =>
+      widget.controller ?? Core.financasController;
 
   @override
   void initState() {
@@ -86,13 +98,13 @@ class _CriarEditarContaPageState extends State<CriarEditarContaPage> {
 
     final bool success;
     if (widget.editingItem != null) {
-      success = await Core.financasController.updateConta(
+      success = await _controller.updateConta(
         widget.editingItem!.id,
         nome,
         saldo,
       );
     } else {
-      success = await Core.financasController.createConta(nome, saldo);
+      success = await _controller.createConta(nome, saldo);
     }
 
     setState(() {
@@ -142,7 +154,7 @@ class _CriarEditarContaPageState extends State<CriarEditarContaPage> {
       _isLoading = true;
     });
 
-    final bool success = await Core.financasController.deleteConta(
+    final bool success = await _controller.deleteConta(
       widget.editingItem!.id,
     );
 
@@ -163,6 +175,21 @@ class _CriarEditarContaPageState extends State<CriarEditarContaPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Erro ao excluir conta.')));
+    }
+  }
+
+  Future<void> _openMigracaoWizard() async {
+    final migrated = await MigrarContaCartaoDialog.show(
+      context,
+      contaOrigem: widget.editingItem!,
+      controller: _controller,
+    );
+    if (migrated == true && mounted) {
+      if (widget.lastRoute != null) {
+        Routefly.navigate(widget.lastRoute!);
+      } else if (Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     }
   }
 
@@ -280,6 +307,17 @@ class _CriarEditarContaPageState extends State<CriarEditarContaPage> {
                 ),
               ],
             ),
+            if (widget.editingItem != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              const Divider(),
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton.icon(
+                key: const Key('conta_converter_cartao_button'),
+                onPressed: _isLoading ? null : _openMigracaoWizard,
+                icon: const Icon(Icons.credit_card_rounded),
+                label: const Text('Converter em Cartão de Crédito'),
+              ),
+            ],
           ],
         ),
       ),
