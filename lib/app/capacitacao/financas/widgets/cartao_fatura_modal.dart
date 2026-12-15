@@ -722,38 +722,43 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
                               borderColor: AppColors.pastelSuccess,
                               shadows: AppShadows.none,
                             ),
-                            child: ListTile(
-                              leading: const Icon(
-                                Icons.check_circle_outline_rounded,
-                                color: AppColors.onPastelSuccessContainer,
-                              ),
-                              title: Text(
-                                pag.descricao,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                '${dateFmt.format(pag.dataCompetencia)}${pag.conta != null ? ' • ${pag.conta!.name}' : ''}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              trailing: Wrap(
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: AppSpacing.xs,
-                                children: [
-                                  Text(
-                                    pag.valor.toCurrency(),
-                                    style: textTheme.labelLarge,
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Estornar pagamento',
-                                    icon: const Icon(
-                                      Icons.delete_outline,
-                                      size: 20,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              borderRadius: AppRadius.roundedLg,
+                              clipBehavior: Clip.antiAlias,
+                              child: ListTile(
+                                leading: const Icon(
+                                  Icons.check_circle_outline_rounded,
+                                  color: AppColors.onPastelSuccessContainer,
+                                ),
+                                title: Text(
+                                  pag.descricao,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  '${dateFmt.format(pag.dataCompetencia)}${pag.conta != null ? ' • ${pag.conta!.name}' : ''}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: AppSpacing.xs,
+                                  children: [
+                                    Text(
+                                      pag.valor.toCurrency(),
+                                      style: textTheme.labelLarge,
                                     ),
-                                    onPressed: _isBusy
-                                        ? null
-                                        : () => _estornarPagamento(pag),
-                                  ),
-                                ],
+                                    IconButton(
+                                      tooltip: 'Estornar pagamento',
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        size: 20,
+                                      ),
+                                      onPressed: _isBusy
+                                          ? null
+                                          : () => _estornarPagamento(pag),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -806,39 +811,44 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
                               isDark: isDark,
                               shadows: AppShadows.none,
                             ),
-                            child: ListTile(
-                              onTap: widget.onEditTransacao != null
-                                  ? () => widget.onEditTransacao!(tx)
-                                  : null,
-                              leading: CircleAvatar(
-                                backgroundColor: badgeColor,
-                                child: Icon(
-                                  AppIcons.resolve(
-                                    tx.categoria?.icone,
-                                    fallback: Icons.credit_card_outlined,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              borderRadius: AppRadius.roundedLg,
+                              clipBehavior: Clip.antiAlias,
+                              child: ListTile(
+                                onTap: widget.onEditTransacao != null
+                                    ? () => widget.onEditTransacao!(tx)
+                                    : null,
+                                leading: CircleAvatar(
+                                  backgroundColor: badgeColor,
+                                  child: Icon(
+                                    AppIcons.resolve(
+                                      tx.categoria?.icone,
+                                      fallback: Icons.credit_card_outlined,
+                                    ),
+                                    size: 20,
+                                    color: isDark
+                                        ? AppColors.textPrimaryDark
+                                        : AppColors.textPrimaryLight,
                                   ),
-                                  size: 20,
-                                  color: isDark
-                                      ? AppColors.textPrimaryDark
-                                      : AppColors.textPrimaryLight,
                                 ),
-                              ),
-                              title: Text(
-                                tx.descricao,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                'Compra ${dateFmt.format(compraDt)}${tx.categoria != null ? ' • ${tx.categoria!.name}' : ''}',
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              trailing: Text(
-                                '${isEstorno ? '+' : '-'}${tx.valor.toCurrency()}',
-                                style: textTheme.labelLarge?.copyWith(
-                                  color: isEstorno
-                                      ? AppColors.onPastelSuccessContainer
-                                      : (isDark
-                                            ? AppColors.textPrimaryDark
-                                            : AppColors.textPrimaryLight),
+                                title: Text(
+                                  tx.descricao,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  'Compra ${dateFmt.format(compraDt)}${tx.categoria != null ? ' • ${tx.categoria!.name}' : ''}',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: Text(
+                                  '${isEstorno ? '+' : '-'}${tx.valor.toCurrency()}',
+                                  style: textTheme.labelLarge?.copyWith(
+                                    color: isEstorno
+                                        ? AppColors.onPastelSuccessContainer
+                                        : (isDark
+                                              ? AppColors.textPrimaryDark
+                                              : AppColors.textPrimaryLight),
+                                  ),
                                 ),
                               ),
                             ),
