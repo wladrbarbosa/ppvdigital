@@ -160,7 +160,7 @@ class RestoreService {
       queries: [Query.equal('usuario', userId)],
     );
 
-    // 5. Transações e Divisões: primeiro localiza as contas do usuário
+    // 5. Transações e Divisões: primeiro localiza contas e cartões do usuário
     final userAccountsRes = await tablesDB.listRows(
       databaseId: databaseId,
       tableId: Core.tableContas,
@@ -168,21 +168,32 @@ class RestoreService {
     );
     final contaIds = userAccountsRes.rows.map((r) => r.$id).toList();
 
-    if (contaIds.isNotEmpty) {
-      for (var k = 0; k < contaIds.length; k += 100) {
-        final chunk = contaIds.sublist(
+    final userCardsRes = await tablesDB.listRows(
+      databaseId: databaseId,
+      tableId: Core.tableCartoesCredito,
+      queries: [Query.equal('userId', userId), Query.limit(5000)],
+    );
+    final cartaoIds = userCardsRes.rows.map((r) => r.$id).toList();
+
+    Future<void> deleteTransacoesPorCampo(
+      String field,
+      List<String> ids, {
+      bool deleteDivisoes = true,
+    }) async {
+      for (var k = 0; k < ids.length; k += 100) {
+        final chunk = ids.sublist(
           k,
-          k + 100 > contaIds.length ? contaIds.length : k + 100,
+          k + 100 > ids.length ? ids.length : k + 100,
         );
 
-        final transRes = await tablesDB.listRows(
-          databaseId: databaseId,
-          tableId: Core.tableTransacoes,
-          queries: [Query.equal('conta', chunk), Query.limit(5000)],
-        );
+        if (deleteDivisoes) {
+          final transRes = await tablesDB.listRows(
+            databaseId: databaseId,
+            tableId: Core.tableTransacoes,
+            queries: [Query.equal(field, chunk), Query.limit(5000)],
+          );
 
-        final transIds = transRes.rows.map((r) => r.$id).toList();
-        if (transIds.isNotEmpty) {
+          final transIds = transRes.rows.map((r) => r.$id).toList();
           for (var j = 0; j < transIds.length; j += 100) {
             final txChunk = transIds.sublist(
               j,
@@ -195,31 +206,51 @@ class RestoreService {
           }
         }
 
-        // Deleta transações associadas
         await deleteExistingRows(
           tableId: Core.tableTransacoes,
-          queries: [Query.equal('conta', chunk)],
-        );
-        await deleteExistingRows(
-          tableId: Core.tableTransacoes,
-          queries: [Query.equal('contaDestino', chunk)],
+          queries: [Query.equal(field, chunk)],
         );
       }
     }
 
-    // 6. Categorias Financeiras
+    if (contaIds.isNotEmpty) {
+      await deleteTransacoesPorCampo('conta', contaIds);
+      await deleteTransacoesPorCampo(
+        'contaDestino',
+        contaIds,
+        deleteDivisoes: false,
+      );
+    }
+
+    if (cartaoIds.isNotEmpty) {
+      await deleteTransacoesPorCampo('cartaoCredito', cartaoIds);
+    }
+
+    // 6. Faturas de Cartões
+    await deleteExistingRows(
+      tableId: Core.tableFaturas,
+      queries: [Query.equal('userId', userId)],
+    );
+
+    // 7. Categorias Financeiras
     await deleteExistingRows(
       tableId: Core.tableCategoriasTransacoes,
       queries: [Query.equal('userId', userId)],
     );
 
-    // 7. Contatos
+    // 8. Contatos
     await deleteExistingRows(
       tableId: Core.tableContatos,
       queries: [Query.equal('ownerId', userId)],
     );
 
-    // 8. Contas
+    // 9. Cartões de Crédito
+    await deleteExistingRows(
+      tableId: Core.tableCartoesCredito,
+      queries: [Query.equal('userId', userId)],
+    );
+
+    // 10. Contas
     await deleteExistingRows(
       tableId: Core.tableContas,
       queries: [Query.equal('userId', userId)],
@@ -279,7 +310,21 @@ class RestoreService {
     // ==========================================
     // FASE 2: Dependências Intermediárias
     // ==========================================
-    onProgress?.call('Restaurando metas de tarefas e hábitos...', 0.55);
+    onProgress?.call('Restaurando cartões de crédito...', 0.50);
+    await insertBatch(
+      tableId: Core.tableCartoesCredito,
+      items: payload.cartoesCredito,
+      cleanReplace: cleanReplace,
+    );
+
+    onProgress?.call('Restaurando faturas de cartões...', 0.55);
+    await insertBatch(
+      tableId: Core.tableFaturas,
+      items: payload.faturas,
+      cleanReplace: cleanReplace,
+    );
+
+    onProgress?.call('Restaurando metas de tarefas e hábitos...', 0.60);
     await insertBatch(
       tableId: Core.tableTarefasHabitosQtds,
       items: payload.tarefasHabitosQtds,

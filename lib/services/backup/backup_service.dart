@@ -81,31 +81,47 @@ class BackupService {
     );
     data['contas'] = contas;
 
-    // 2. Contatos
-    onProgress?.call('Coletando contatos...', 0.2);
+    // 2. Cartões de Crédito
+    onProgress?.call('Coletando cartões de crédito...', 0.15);
+    final cartoesCredito = await fetchAllRows(
+      tableId: Core.tableCartoesCredito,
+      queries: [Query.equal('userId', userId)],
+    );
+    data['cartoesCredito'] = cartoesCredito;
+
+    // 3. Faturas de Cartões
+    onProgress?.call('Coletando faturas de cartões...', 0.2);
+    final faturas = await fetchAllRows(
+      tableId: Core.tableFaturas,
+      queries: [Query.equal('userId', userId)],
+    );
+    data['faturas'] = faturas;
+
+    // 4. Contatos
+    onProgress?.call('Coletando contatos...', 0.25);
     final contatos = await fetchAllRows(
       tableId: Core.tableContatos,
       queries: [Query.equal('ownerId', userId)],
     );
     data['contatos'] = contatos;
 
-    // 3. Categorias de Transações
-    onProgress?.call('Coletando categorias financeiras...', 0.3);
+    // 5. Categorias de Transações
+    onProgress?.call('Coletando categorias financeiras...', 0.35);
     final categoriasTransacoes = await fetchAllRows(
       tableId: Core.tableCategoriasTransacoes,
       queries: [Query.equal('userId', userId)],
     );
     data['categoriasTransacoes'] = categoriasTransacoes;
 
-    // 4. Categorias de Tarefas e Hábitos
-    onProgress?.call('Coletando categorias de tarefas e hábitos...', 0.4);
+    // 6. Categorias de Tarefas e Hábitos
+    onProgress?.call('Coletando categorias de tarefas e hábitos...', 0.42);
     final categoriasTarefasHabitos = await fetchAllRows(
       tableId: Core.tableCategoriasTarefasHabitos,
       queries: [Query.equal('usuario', userId)],
     );
     data['categoriasTarefasHabitos'] = categoriasTarefasHabitos;
 
-    // 5. Metas de Tarefas e Hábitos (tarefasHabitosQtds)
+    // 7. Metas de Tarefas e Hábitos (tarefasHabitosQtds)
     onProgress?.call('Coletando metas de tarefas...', 0.5);
     final tarefasHabitosQtds = await fetchAllRows(
       tableId: Core.tableTarefasHabitosQtds,
@@ -113,7 +129,7 @@ class BackupService {
     );
     data['tarefasHabitosQtds'] = tarefasHabitosQtds;
 
-    // 6. Tarefas e Hábitos
+    // 8. Tarefas e Hábitos
     onProgress?.call('Coletando tarefas e hábitos...', 0.6);
     final tarefasEHabitos = await fetchAllRows(
       tableId: Core.tableTarefasEHabitos,
@@ -121,7 +137,7 @@ class BackupService {
     );
     data['tarefasEHabitos'] = tarefasEHabitos;
 
-    // 7. Histórico de Tarefas e Hábitos
+    // 9. Histórico de Tarefas e Hábitos
     onProgress?.call('Coletando histórico de tarefas e hábitos...', 0.7);
     final historicoTarefasHabitos = await fetchAllRows(
       tableId: Core.tableHistoricoTarefasHabitos,
@@ -129,7 +145,7 @@ class BackupService {
     );
     data['historicoTarefasHabitos'] = historicoTarefasHabitos;
 
-    // 8. Transações (Cobertura Temporal Irrestrita: Passado, Presente e Futuro)
+    // 10. Transações (Cobertura Temporal Irrestrita: Passado, Presente e Futuro)
     onProgress?.call('Coletando transações financeiras (todas as datas)...', 0.8);
     final contaIds = contas
         .map((c) => c[r'$id'] as String?)
@@ -137,35 +153,38 @@ class BackupService {
         .where((id) => id.isNotEmpty)
         .toList();
 
+    final cartaoIds = cartoesCredito
+        .map((c) => c[r'$id'] as String?)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toList();
+
     final Map<String, Map<String, dynamic>> transacoesMap = {};
 
-    if (contaIds.isNotEmpty) {
-      for (var k = 0; k < contaIds.length; k += 100) {
-        final chunk = contaIds.sublist(
+    Future<void> collectTransacoesPorCampo(String field, List<String> ids) async {
+      for (var k = 0; k < ids.length; k += 100) {
+        final chunk = ids.sublist(
           k,
-          k + 100 > contaIds.length ? contaIds.length : k + 100,
+          k + 100 > ids.length ? ids.length : k + 100,
         );
-
-        // Transações de saída / origem (sem filtro de data)
-        final txConta = await fetchAllRows(
+        final rows = await fetchAllRows(
           tableId: Core.tableTransacoes,
-          queries: [Query.equal('conta', chunk)],
+          queries: [Query.equal(field, chunk)],
         );
-        for (final t in txConta) {
-          final id = t[r'$id'] as String? ?? '';
-          if (id.isNotEmpty) transacoesMap[id] = t;
-        }
-
-        // Transações de transferência / destino (sem filtro de data)
-        final txDestino = await fetchAllRows(
-          tableId: Core.tableTransacoes,
-          queries: [Query.equal('contaDestino', chunk)],
-        );
-        for (final t in txDestino) {
+        for (final t in rows) {
           final id = t[r'$id'] as String? ?? '';
           if (id.isNotEmpty) transacoesMap[id] = t;
         }
       }
+    }
+
+    if (contaIds.isNotEmpty) {
+      await collectTransacoesPorCampo('conta', contaIds);
+      await collectTransacoesPorCampo('contaDestino', contaIds);
+    }
+
+    if (cartaoIds.isNotEmpty) {
+      await collectTransacoesPorCampo('cartaoCredito', cartaoIds);
     }
 
     final transacoes = transacoesMap.values.toList();

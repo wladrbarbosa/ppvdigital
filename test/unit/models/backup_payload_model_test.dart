@@ -33,6 +33,28 @@ void main() {
       final summary = BackupSummary.fromMap({});
       expect(summary.totalRecords, equals(0));
       expect(summary.contas, equals(0));
+      expect(summary.cartoesCredito, equals(0));
+      expect(summary.faturas, equals(0));
+    });
+
+    test('Contabiliza cartoesCredito e faturas no resumo e serialização', () {
+      const summary = BackupSummary(
+        contas: 1,
+        cartoesCredito: 2,
+        faturas: 6,
+        transacoes: 10,
+      );
+
+      expect(summary.totalRecords, equals(19));
+      final map = summary.toMap();
+      expect(map['cartoesCredito'], equals(2));
+      expect(map['faturas'], equals(6));
+      expect(map['totalRecords'], equals(19));
+
+      final deserialized = BackupSummary.fromMap(map);
+      expect(deserialized.cartoesCredito, equals(2));
+      expect(deserialized.faturas, equals(6));
+      expect(deserialized.totalRecords, equals(19));
     });
   });
 
@@ -299,6 +321,71 @@ void main() {
       });
       expect(model.userId, equals('user_fallback'));
       expect(model.exportedAt, isNotNull);
+    });
+
+    test('Preserva cartoesCredito e faturas e mantém compatibilidade com backups legados sem essas chaves', () {
+      expect(
+        BackupPayloadModel.tableKeys,
+        containsAll(<String>['cartoesCredito', 'faturas']),
+      );
+
+      final dataWithCards = createSampleData()
+        ..['cartoesCredito'] = [
+          {
+            r'$id': 'card_1',
+            'nome': 'Nubank Ultravioleta',
+            'diaVencimento': 10,
+            'modoFechamento': 'dias_antes',
+            'diasAntesFechamento': 7,
+            'userId': 'user_123',
+          }
+        ]
+        ..['faturas'] = [
+          {
+            r'$id': 'fat_1',
+            'cartaoCredito': 'card_1',
+            'competencia': '2026-12',
+            'dataFechamento': '2026-12-03T00:00:00.000',
+            'dataVencimento': '2026-12-10T00:00:00.000',
+            'valorTotal': 450.0,
+            'valorPago': 0.0,
+            'status': 'aberta',
+            'userId': 'user_123',
+          }
+        ];
+
+      final model = BackupPayloadModel(
+        exportedAt: now,
+        userId: 'user_123',
+        userEmail: 'teste@exemplo.com',
+        data: dataWithCards,
+      );
+
+      expect(model.cartoesCredito.length, equals(1));
+      expect(model.faturas.length, equals(1));
+      expect(model.summary.cartoesCredito, equals(1));
+      expect(model.summary.faturas, equals(1));
+      expect(model.summary.totalRecords, equals(14));
+
+      final reloaded = BackupPayloadModel.fromJson(model.toJson());
+      expect(reloaded.isValidChecksum, isTrue);
+      expect(reloaded.cartoesCredito.first['nome'], equals('Nubank Ultravioleta'));
+      expect(reloaded.faturas.first['competencia'], equals('2026-12'));
+
+      // Backup legado sem chaves cartoesCredito/faturas
+      final legacyModel = BackupPayloadModel.fromJson(
+        BackupPayloadModel(
+          exportedAt: now,
+          userId: 'user_123',
+          userEmail: 'teste@exemplo.com',
+          data: createSampleData(),
+        ).toJson(),
+      );
+      expect(legacyModel.isValidChecksum, isTrue);
+      expect(legacyModel.cartoesCredito, isEmpty);
+      expect(legacyModel.faturas, isEmpty);
+      expect(legacyModel.summary.cartoesCredito, equals(0));
+      expect(legacyModel.summary.faturas, equals(0));
     });
   });
 }

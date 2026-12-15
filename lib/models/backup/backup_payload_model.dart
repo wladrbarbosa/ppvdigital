@@ -5,6 +5,8 @@ import 'package:crypto/crypto.dart';
 class BackupSummary {
   const BackupSummary({
     this.contas = 0,
+    this.cartoesCredito = 0,
+    this.faturas = 0,
     this.contatos = 0,
     this.categoriasTransacoes = 0,
     this.categoriasTarefasHabitos = 0,
@@ -19,6 +21,8 @@ class BackupSummary {
   factory BackupSummary.fromData(Map<String, List<Map<String, dynamic>>> data) {
     return BackupSummary(
       contas: data['contas']?.length ?? 0,
+      cartoesCredito: data['cartoesCredito']?.length ?? 0,
+      faturas: data['faturas']?.length ?? 0,
       contatos: data['contatos']?.length ?? 0,
       categoriasTransacoes: data['categoriasTransacoes']?.length ?? 0,
       categoriasTarefasHabitos: data['categoriasTarefasHabitos']?.length ?? 0,
@@ -34,6 +38,8 @@ class BackupSummary {
   factory BackupSummary.fromMap(Map<String, dynamic> map) {
     return BackupSummary(
       contas: (map['contas'] as num?)?.toInt() ?? 0,
+      cartoesCredito: (map['cartoesCredito'] as num?)?.toInt() ?? 0,
+      faturas: (map['faturas'] as num?)?.toInt() ?? 0,
       contatos: (map['contatos'] as num?)?.toInt() ?? 0,
       categoriasTransacoes:
           (map['categoriasTransacoes'] as num?)?.toInt() ?? 0,
@@ -51,6 +57,8 @@ class BackupSummary {
   }
 
   final int contas;
+  final int cartoesCredito;
+  final int faturas;
   final int contatos;
   final int categoriasTransacoes;
   final int categoriasTarefasHabitos;
@@ -63,6 +71,8 @@ class BackupSummary {
 
   int get totalRecords =>
       contas +
+      cartoesCredito +
+      faturas +
       contatos +
       categoriasTransacoes +
       categoriasTarefasHabitos +
@@ -76,6 +86,8 @@ class BackupSummary {
   Map<String, dynamic> toMap() {
     return {
       'contas': contas,
+      'cartoesCredito': cartoesCredito,
+      'faturas': faturas,
       'contatos': contatos,
       'categoriasTransacoes': categoriasTransacoes,
       'categoriasTarefasHabitos': categoriasTarefasHabitos,
@@ -142,9 +154,11 @@ class BackupPayloadModel {
   static const int currentVersion = 1;
   static const String appIdentifier = 'PPVDigital';
 
-  /// Nomes canônicos das 10 tabelas exportadas
+  /// Nomes canônicos das 12 tabelas exportadas
   static const List<String> tableKeys = [
     'contas',
+    'cartoesCredito',
+    'faturas',
     'contatos',
     'categoriasTransacoes',
     'categoriasTarefasHabitos',
@@ -169,6 +183,9 @@ class BackupPayloadModel {
 
   /// Acesso facilitado para cada coleção
   List<Map<String, dynamic>> get contas => data['contas'] ?? [];
+  List<Map<String, dynamic>> get cartoesCredito =>
+      data['cartoesCredito'] ?? [];
+  List<Map<String, dynamic>> get faturas => data['faturas'] ?? [];
   List<Map<String, dynamic>> get contatos => data['contatos'] ?? [];
   List<Map<String, dynamic>> get categoriasTransacoes =>
       data['categoriasTransacoes'] ?? [];

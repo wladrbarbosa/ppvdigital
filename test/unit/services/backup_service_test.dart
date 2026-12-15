@@ -344,5 +344,84 @@ void main() {
         throwsA(isA<Exception>()),
       );
     });
+
+    test('generateBackup coleta cartoesCredito, faturas e transações vinculadas a cartões mesmo sem contas', () async {
+      final fakeData = <String, List<Row>>{
+        Core.tableCartoesCredito: [
+          createFakeRow(
+            id: 'card_1',
+            tableId: Core.tableCartoesCredito,
+            data: {
+              'nome': 'Inter Black',
+              'diaVencimento': 15,
+              'userId': testUserId,
+            },
+          ),
+        ],
+        Core.tableFaturas: [
+          createFakeRow(
+            id: 'fat_1',
+            tableId: Core.tableFaturas,
+            data: {
+              'cartaoCredito': 'card_1',
+              'competencia': '2026-12',
+              'valorTotal': 300.0,
+              'userId': testUserId,
+            },
+          ),
+        ],
+        Core.tableTransacoes: [
+          createFakeRow(
+            id: 'tx_card_1',
+            tableId: Core.tableTransacoes,
+            data: {
+              'descricao': 'Compra no Crédito',
+              'valor': 300.0,
+              'tipo': 'despesa',
+              'cartaoCredito': 'card_1',
+              'fatura': 'fat_1',
+              'dataCompetencia': DateTime(2026, 12, 15).toIso8601String(),
+              'consolidada': false,
+            },
+          ),
+        ],
+      };
+
+      final fakeTablesDB = FakeTablesDB(tableData: fakeData);
+      final service = BackupService(tablesDB: fakeTablesDB);
+
+      final payload = await service.generateBackup(
+        userId: testUserId,
+        userEmail: testUserEmail,
+      );
+
+      expect(payload.isValidChecksum, isTrue);
+      expect(payload.cartoesCredito.length, equals(1));
+      expect(payload.cartoesCredito.first[r'$id'], equals('card_1'));
+      expect(payload.faturas.length, equals(1));
+      expect(payload.faturas.first[r'$id'], equals('fat_1'));
+      expect(payload.transacoes.length, equals(1));
+      expect(payload.transacoes.first[r'$id'], equals('tx_card_1'));
+      expect(payload.summary.cartoesCredito, equals(1));
+      expect(payload.summary.faturas, equals(1));
+      expect(payload.summary.totalRecords, equals(3));
+
+      expect(
+        fakeTablesDB.recordedCalls.any((c) => c['tableId'] == Core.tableCartoesCredito),
+        isTrue,
+      );
+      expect(
+        fakeTablesDB.recordedCalls.any((c) => c['tableId'] == Core.tableFaturas),
+        isTrue,
+      );
+      expect(
+        fakeTablesDB.recordedCalls.any(
+          (c) =>
+              c['tableId'] == Core.tableTransacoes &&
+              (c['queries'] as List).any((q) => q.toString().contains('cartaoCredito')),
+        ),
+        isTrue,
+      );
+    });
   });
 }

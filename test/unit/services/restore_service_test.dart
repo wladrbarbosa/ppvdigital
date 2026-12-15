@@ -366,5 +366,69 @@ void main() {
 
       await localDb.close();
     });
+
+    test('restoreBackup restaura cartoesCredito e faturas na ordem correta e limpa registros antigos de cartão sem contas', () async {
+      final tablesDB = FakeRestoreTablesDB();
+      tablesDB.tables[Core.tableCartoesCredito] = {
+        'old_card': {'nome': 'Cartão Antigo', 'userId': testUserId},
+      };
+      tablesDB.tables[Core.tableFaturas] = {
+        'old_fat': {'cartaoCredito': 'old_card', 'userId': testUserId},
+      };
+      tablesDB.tables[Core.tableTransacoes] = {
+        'old_card_tx': {'descricao': 'Compra Antiga', 'cartaoCredito': 'old_card'},
+      };
+
+      final service = RestoreService(tablesDB: tablesDB);
+      final payload = BackupPayloadModel(
+        exportedAt: DateTime.now(),
+        userId: testUserId,
+        userEmail: testEmail,
+        data: {
+          'cartoesCredito': [
+            {
+              r'$id': 'new_card',
+              'nome': 'Cartão Novo',
+              'diaVencimento': 10,
+              'userId': testUserId,
+            }
+          ],
+          'faturas': [
+            {
+              r'$id': 'new_fat',
+              'cartaoCredito': 'new_card',
+              'competencia': '2026-12',
+              'userId': testUserId,
+            }
+          ],
+          'transacoes': [
+            {
+              r'$id': 'new_card_tx',
+              'descricao': 'Nova Compra',
+              'valor': 120.0,
+              'cartaoCredito': 'new_card',
+              'fatura': 'new_fat',
+            }
+          ],
+        },
+      );
+
+      await service.restoreBackup(payload, cleanReplace: true);
+
+      expect(tablesDB.tables[Core.tableCartoesCredito]?.containsKey('old_card'), isFalse);
+      expect(tablesDB.tables[Core.tableFaturas]?.containsKey('old_fat'), isFalse);
+      expect(tablesDB.tables[Core.tableTransacoes]?.containsKey('old_card_tx'), isFalse);
+
+      expect(tablesDB.tables[Core.tableCartoesCredito]?.containsKey('new_card'), isTrue);
+      expect(tablesDB.tables[Core.tableFaturas]?.containsKey('new_fat'), isTrue);
+      expect(tablesDB.tables[Core.tableTransacoes]?.containsKey('new_card_tx'), isTrue);
+
+      final cardCreateIdx = tablesDB.callLog.indexOf('createRow:${Core.tableCartoesCredito}:new_card');
+      final fatCreateIdx = tablesDB.callLog.indexOf('createRow:${Core.tableFaturas}:new_fat');
+      final txCreateIdx = tablesDB.callLog.indexOf('createRow:${Core.tableTransacoes}:new_card_tx');
+      expect(cardCreateIdx, greaterThan(-1));
+      expect(fatCreateIdx, greaterThan(cardCreateIdx));
+      expect(txCreateIdx, greaterThan(fatCreateIdx));
+    });
   });
 }
