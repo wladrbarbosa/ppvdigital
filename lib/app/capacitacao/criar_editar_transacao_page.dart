@@ -1,9 +1,13 @@
 import 'package:flutter_mobx/flutter_mobx.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
+import 'package:ppvdigital/app/capacitacao/financas/services/cartao_fatura_service.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/routes.g.dart';
 import 'package:ppvdigital/util.dart';
@@ -17,12 +21,16 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
   final args = settings.arguments;
   String? lastRoute;
   TransacaoModel? editingItem;
+  CartaoCreditoModel? initialCartaoCredito;
+  FaturaModel? initialFatura;
 
   if (args is String) {
     lastRoute = args;
   } else if (args is Map) {
     lastRoute = args['lastRoute'] as String?;
     editingItem = args['transacao'] as TransacaoModel?;
+    initialCartaoCredito = args['cartaoCredito'] as CartaoCreditoModel?;
+    initialFatura = args['fatura'] as FaturaModel?;
   }
   lastRoute ??= routePaths.capacitacao.financas;
 
@@ -43,6 +51,8 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
           child: CriarEditarTransacaoPage(
             editingItem: editingItem,
             lastRoute: lastRoute,
+            initialCartaoCredito: initialCartaoCredito,
+            initialFatura: initialFatura,
           ),
         ),
       ),
@@ -51,10 +61,18 @@ Route routeBuilder(BuildContext context, RouteSettings settings) {
 }
 
 class CriarEditarTransacaoPage extends StatefulWidget {
-  const CriarEditarTransacaoPage({super.key, this.editingItem, this.lastRoute});
+  const CriarEditarTransacaoPage({
+    super.key,
+    this.editingItem,
+    this.lastRoute,
+    this.initialCartaoCredito,
+    this.initialFatura,
+  });
 
   final TransacaoModel? editingItem;
   final String? lastRoute;
+  final CartaoCreditoModel? initialCartaoCredito;
+  final FaturaModel? initialFatura;
 
   @override
   State<CriarEditarTransacaoPage> createState() =>
@@ -74,6 +92,9 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
   String? _selectedContaId;
   String? _selectedContaDestinoId;
   String? _selectedCategoriaId;
+  bool _usarCartaoCredito = false;
+  String? _selectedCartaoId;
+  String? _selectedFaturaKey;
   ModoParticipacao _modoParticipacao = ModoParticipacao.individual;
   RelacaoContato _relacaoContato = RelacaoContato.meDeve;
   String? _selectedVinculoContatoId;
@@ -112,11 +133,21 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
       _descricaoController.text = t.descricao;
       _valorController.text = t.valor.toPtBr();
       _tipo = t.tipo;
-      _dataCompetencia = t.dataCompetencia;
+      _dataCompetencia = t.isCartaoCredito
+          ? (t.dataCompra ?? t.dataCompetencia)
+          : t.dataCompetencia;
       _selectedContaId = t.conta?.id;
       _selectedContaDestinoId = t.contaDestino?.id;
       _selectedCategoriaId = t.categoria?.id;
-      _consolidada = t.consolidada;
+      _consolidada = !t.isCartaoCredito && t.consolidada;
+
+      if (t.isCartaoCredito && t.cartaoCredito != null) {
+        _usarCartaoCredito = true;
+        _selectedCartaoId = t.cartaoCredito!.id;
+        _selectedFaturaKey =
+            t.fatura?.competenciaKey ??
+            _computeSuggestedFaturaKey(t.cartaoCredito!, _dataCompetencia);
+      }
 
       // Recurrence
       if (t.recorrencia != null) {
@@ -185,6 +216,17 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
         }
       }
     } else {
+      if (widget.initialCartaoCredito != null) {
+        _usarCartaoCredito = true;
+        _selectedCartaoId = widget.initialCartaoCredito!.id;
+        _consolidada = false;
+        _selectedFaturaKey =
+            widget.initialFatura?.competenciaKey ??
+            _computeSuggestedFaturaKey(
+              widget.initialCartaoCredito!,
+              _dataCompetencia,
+            );
+      }
       _initializeUserDivisao();
     }
 
@@ -257,8 +299,105 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
           _dataCompetencia.hour,
           _dataCompetencia.minute,
         );
+        if (_usarCartaoCredito) {
+          final cartao = _findSelectedCartao();
+          if (cartao != null) {
+            _selectedFaturaKey = _computeSuggestedFaturaKey(
+              cartao,
+              _dataCompetencia,
+            );
+          }
+        }
       });
     }
+  }
+
+  CartaoCreditoModel? _findSelectedCartao() {
+    final id = _selectedCartaoId;
+    if (id != null && id.isNotEmpty) {
+      final matches = Core.financasController.cartoesList.where(
+        (c) => c.id == id,
+      );
+      if (matches.isNotEmpty) return matches.first;
+      if (widget.initialCartaoCredito?.id == id) {
+        return widget.initialCartaoCredito;
+      }
+      if (widget.editingItem?.cartaoCredito?.id == id) {
+        return widget.editingItem!.cartaoCredito;
+      }
+    }
+    return null;
+  }
+
+  String _computeSuggestedFaturaKey(
+    CartaoCreditoModel cartao,
+    DateTime dataCompra,
+  ) {
+    return CartaoFaturaService.determinarCompetenciaParaCompra(
+      cartao: cartao,
+      dataCompra: dataCompra,
+    ).competenciaKey;
+  }
+
+  ({int ano, int mes}) _parseCompetenciaKey(String key) {
+    final parts = key.split('-');
+    if (parts.length == 2) {
+      final y = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      if (y != null && m != null) {
+        return (ano: y, mes: m);
+      }
+    }
+    return (ano: _dataCompetencia.year, mes: _dataCompetencia.month);
+  }
+
+  List<({String key, String label, int ano, int mes})> _buildFaturaOptions(
+    CartaoCreditoModel cartao,
+  ) {
+    final suggested = CartaoFaturaService.determinarCompetenciaParaCompra(
+      cartao: cartao,
+      dataCompra: _dataCompetencia,
+    );
+    final dateFmt = DateFormat('dd/MM/yyyy');
+    final faturasMap = <String, FaturaModel>{
+      for (final f in Core.financasController.faturasList)
+        if (f.cartaoId == cartao.id) f.competenciaKey: f,
+    };
+
+    ({String key, String label, int ano, int mes}) buildOption(
+      int ano,
+      int mes,
+    ) {
+      final ciclo = CartaoFaturaService.calcularDatasCiclo(
+        cartao: cartao,
+        ano: ano,
+        mes: mes,
+      );
+      final persisted = faturasMap[ciclo.competenciaKey];
+      final vencimento = persisted?.dataVencimento ?? ciclo.dataVencimento;
+      final mm = ciclo.mes.toString().padLeft(2, '0');
+      return (
+        key: ciclo.competenciaKey,
+        label: 'Fatura $mm/${ciclo.ano} (Venc. ${dateFmt.format(vencimento)})',
+        ano: ciclo.ano,
+        mes: ciclo.mes,
+      );
+    }
+
+    final List<({String key, String label, int ano, int mes})> options = [];
+    for (int offset = -3; offset <= 12; offset++) {
+      options.add(buildOption(suggested.ano, suggested.mes + offset));
+    }
+
+    final currentKey = _selectedFaturaKey;
+    if (currentKey != null &&
+        currentKey.isNotEmpty &&
+        !options.any((o) => o.key == currentKey)) {
+      final parsed = _parseCompetenciaKey(currentKey);
+      options.insert(0, buildOption(parsed.ano, parsed.mes));
+    }
+
+    return options;
   }
 
   Future<String?> _showSaveRecurrenceDialog(BuildContext context) async {
@@ -360,6 +499,45 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
       }
     }
 
+    final bool isCardFlow =
+        _usarCartaoCredito && _tipo != 'transferencia';
+    CartaoCreditoModel? selectedCartao;
+    FaturaModel? selectedFatura;
+
+    if (isCardFlow) {
+      selectedCartao = _findSelectedCartao();
+      if (selectedCartao == null) {
+        if (mounted) {
+          setState(() {
+            _isLoading = false;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Selecione o cartão de crédito.')),
+          );
+        }
+        return;
+      }
+      final String targetKey =
+          _selectedFaturaKey ??
+          _computeSuggestedFaturaKey(selectedCartao, _dataCompetencia);
+      final comp = _parseCompetenciaKey(targetKey);
+      selectedFatura = await Core.financasController.obterOuCriarFatura(
+        cartao: selectedCartao,
+        ano: comp.ano,
+        mes: comp.mes,
+      );
+    }
+
+    final DateTime effectiveCompetencia = isCardFlow
+        ? (selectedFatura?.dataVencimento ?? _dataCompetencia)
+        : _dataCompetencia;
+    final DateTime? effectiveDataCompra = isCardFlow ? _dataCompetencia : null;
+    final String? effectiveContaId = isCardFlow ? null : _selectedContaId;
+    final String? effectiveContaDestinoId = (!isCardFlow && _tipo == 'transferencia')
+        ? _selectedContaDestinoId
+        : null;
+    final bool effectiveConsolidada = !isCardFlow && _consolidada;
+
     final bool success;
     if (widget.editingItem != null) {
       success = await Core.financasController.updateTransacao(
@@ -367,12 +545,10 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
         descricao: descricao,
         valor: valor,
         tipo: _tipo,
-        dataCompetencia: _dataCompetencia,
-        contaId: _selectedContaId,
-        contaDestinoId: _tipo == 'transferencia'
-            ? _selectedContaDestinoId
-            : null,
-        consolidada: _consolidada,
+        dataCompetencia: effectiveCompetencia,
+        contaId: effectiveContaId,
+        contaDestinoId: effectiveContaDestinoId,
+        consolidada: effectiveConsolidada,
         categoriaId: _selectedCategoriaId,
         divisao: divisaoToSave,
         optionRecorrencia: optionRecorrencia,
@@ -388,6 +564,9 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                   ? null
                   : (int.tryParse(_totalParcelasController.text) ?? 1))
             : null,
+        cartaoCreditoId: selectedCartao?.id,
+        faturaId: selectedFatura?.id,
+        dataCompra: effectiveDataCompra,
       );
     } else {
       final int freq = int.tryParse(_frequenciaController.text) ?? 1;
@@ -398,12 +577,10 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
         descricao: descricao,
         valor: valor,
         tipo: _tipo,
-        dataCompetencia: _dataCompetencia,
-        contaId: _selectedContaId,
-        contaDestinoId: _tipo == 'transferencia'
-            ? _selectedContaDestinoId
-            : null,
-        consolidada: _consolidada,
+        dataCompetencia: effectiveCompetencia,
+        contaId: effectiveContaId,
+        contaDestinoId: effectiveContaDestinoId,
+        consolidada: effectiveConsolidada,
         categoriaId: _selectedCategoriaId,
         recorrente: _recorrente,
         recorrenciaIndeterminada: _recorrenciaIndeterminada,
@@ -415,23 +592,27 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
         devedorContatoId: devedorId,
         credorContatoId: credorId,
         pagadorRecebedorId: pagadorId,
+        cartaoCreditoId: selectedCartao?.id,
+        faturaId: selectedFatura?.id,
+        dataCompra: effectiveDataCompra,
       );
     }
 
+    if (!mounted) return;
     setState(() {
       _isLoading = false;
     });
 
-    if (success && mounted) {
+    if (success) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Transação salva com sucesso!')),
       );
       if (widget.lastRoute != null) {
         Routefly.navigate(widget.lastRoute!);
-      } else {
+      } else if (Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }
-    } else if (mounted) {
+    } else {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Erro ao salvar transação.')),
       );
@@ -1243,6 +1424,9 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                       if (val != null) {
                         setState(() {
                           _tipo = val;
+                          if (_tipo == 'transferencia') {
+                            _usarCartaoCredito = false;
+                          }
                         });
                       }
                     },
@@ -1250,11 +1434,74 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                 ),
               ],
             ),
+            if (_tipo != 'transferencia')
+              Observer(
+                builder: (context) {
+                  final cartoes = Core.financasController.cartoesList;
+                  final activeCartoes = cartoes
+                      .where((c) => !c.arquivado || c.id == _selectedCartaoId)
+                      .toList();
+                  if (activeCartoes.isEmpty && !_usarCartaoCredito) {
+                    return const SizedBox.shrink();
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.mdSm),
+                    child: Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Meio:',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        ChoiceChip(
+                          key: const Key('meio_conta_chip'),
+                          label: const Text('Conta'),
+                          selected: !_usarCartaoCredito,
+                          onSelected: (_) {
+                            setState(() {
+                              _usarCartaoCredito = false;
+                            });
+                          },
+                        ),
+                        ChoiceChip(
+                          key: const Key('meio_cartao_chip'),
+                          label: const Text('Cartão de Crédito'),
+                          selected: _usarCartaoCredito,
+                          onSelected: (_) {
+                            setState(() {
+                              _usarCartaoCredito = true;
+                              _consolidada = false;
+                              if ((_selectedCartaoId == null ||
+                                      !activeCartoes.any(
+                                        (c) => c.id == _selectedCartaoId,
+                                      )) &&
+                                  activeCartoes.isNotEmpty) {
+                                _selectedCartaoId = activeCartoes.first.id;
+                              }
+                              final cartao = _findSelectedCartao();
+                              if (cartao != null) {
+                                _selectedFaturaKey ??=
+                                    _computeSuggestedFaturaKey(
+                                      cartao,
+                                      _dataCompetencia,
+                                    );
+                              }
+                            });
+                          },
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             const SizedBox(height: 16),
             Row(
               children: [
                 Expanded(
                   child: OutlinedButton.icon(
+                    key: const Key('transacao_data_button'),
                     onPressed: _selectDate,
                     icon: const Icon(Icons.calendar_today, size: 16),
                     style: OutlinedButton.styleFrom(
@@ -1264,77 +1511,197 @@ class _CriarEditarTransacaoPageState extends State<CriarEditarTransacaoPage> {
                       ),
                     ),
                     label: Text(
-                      'Data: ${_dataCompetencia.day}/${_dataCompetencia.month}/${_dataCompetencia.year}',
+                      (_usarCartaoCredito && _tipo != 'transferencia')
+                          ? 'Data da Compra: ${DateFormat('dd/MM/yyyy').format(_dataCompetencia)}'
+                          : 'Data: ${_dataCompetencia.day}/${_dataCompetencia.month}/${_dataCompetencia.year}',
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      const Flexible(
-                        child: Text(
-                          'Consolidada:',
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 13),
+                if (!(_usarCartaoCredito && _tipo != 'transferencia')) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        const Flexible(
+                          child: Text(
+                            'Consolidada:',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13),
+                          ),
                         ),
-                      ),
-                      Switch(
-                        value: _consolidada,
-                        onChanged: (val) {
-                          setState(() {
-                            _consolidada = val;
-                          });
-                        },
-                      ),
-                    ],
+                        Switch(
+                          value: _consolidada,
+                          onChanged: (val) {
+                            setState(() {
+                              _consolidada = val;
+                            });
+                          },
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 16),
-            Observer(
-              builder: (context) {
-                final accounts = Core.financasController.contasList;
-                return DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: _selectedContaId,
-                  decoration: InputDecoration(
-                    labelText: _tipo == 'transferencia'
-                        ? 'Conta de Origem'
-                        : 'Conta',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: const Tooltip(
-                      triggerMode: TooltipTriggerMode.tap,
-                      message: 'Conta de onde sairá ou entrará o recurso.',
-                      child: Icon(Icons.info_outline, size: 20),
-                    ),
-                  ),
-                  items: accounts.map((c) {
-                    return DropdownMenuItem(
-                      value: c.id,
-                      child: Text(
-                        '${c.name} (Saldo: ${c.saldoAtual.toCurrency()})',
-                        overflow: TextOverflow.ellipsis,
+            if (_usarCartaoCredito && _tipo != 'transferencia')
+              Observer(
+                builder: (context) {
+                  final cartoes = Core.financasController.cartoesList
+                      .where((c) => !c.arquivado || c.id == _selectedCartaoId)
+                      .toList();
+                  if (widget.initialCartaoCredito != null &&
+                      !cartoes.any(
+                        (c) => c.id == widget.initialCartaoCredito!.id,
+                      )) {
+                    cartoes.add(widget.initialCartaoCredito!);
+                  }
+                  final CartaoCreditoModel? effectiveCartao =
+                      cartoes.any((c) => c.id == _selectedCartaoId)
+                      ? cartoes.firstWhere((c) => c.id == _selectedCartaoId)
+                      : (cartoes.isNotEmpty ? cartoes.first : null);
+                  final String? effectiveCartaoId = effectiveCartao?.id;
+                  final options = effectiveCartao != null
+                      ? _buildFaturaOptions(effectiveCartao)
+                      : <({String key, String label, int ano, int mes})>[];
+                  final String? effectiveFaturaKey =
+                      (_selectedFaturaKey != null &&
+                          options.any((o) => o.key == _selectedFaturaKey))
+                      ? _selectedFaturaKey
+                      : (effectiveCartao != null
+                            ? _computeSuggestedFaturaKey(
+                                effectiveCartao,
+                                _dataCompetencia,
+                              )
+                            : null);
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      KeyedSubtree(
+                        key: ValueKey('cartao_subtree_$effectiveCartaoId'),
+                        child: DropdownButtonFormField<String>(
+                          key: const Key('transacao_cartao_dropdown'),
+                          isExpanded: true,
+                          initialValue: effectiveCartaoId,
+                          decoration: const InputDecoration(
+                            labelText: 'Cartão de Crédito',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: cartoes
+                              .map(
+                                (c) => DropdownMenuItem<String>(
+                                  value: c.id,
+                                  child: Text(
+                                    c.nome,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (val) {
+                            if (val == null) return;
+                            setState(() {
+                              _selectedCartaoId = val;
+                              final chosen = _findSelectedCartao();
+                              if (chosen != null) {
+                                _selectedFaturaKey = _computeSuggestedFaturaKey(
+                                  chosen,
+                                  _dataCompetencia,
+                                );
+                              }
+                            });
+                          },
+                          validator: (value) {
+                            if (value == null || value.isEmpty) {
+                              return 'Selecione o cartão de crédito.';
+                            }
+                            return null;
+                          },
+                        ),
                       ),
-                    );
-                  }).toList(),
-                  onChanged: (val) {
-                    setState(() {
-                      _selectedContaId = val;
-                    });
-                  },
-                  validator: (value) {
-                    if (value == null) {
-                      return 'Selecione a conta.';
-                    }
-                    return null;
-                  },
-                );
-              },
-            ),
+                      if (effectiveCartao != null) ...[
+                        const SizedBox(height: 16),
+                        KeyedSubtree(
+                          key: ValueKey(
+                            'fatura_subtree_${effectiveCartaoId}_$effectiveFaturaKey',
+                          ),
+                          child: DropdownButtonFormField<String>(
+                            key: const Key('transacao_fatura_dropdown'),
+                            isExpanded: true,
+                            initialValue: effectiveFaturaKey,
+                            decoration: const InputDecoration(
+                              labelText: 'Fatura',
+                              border: OutlineInputBorder(),
+                            ),
+                            items: options
+                                .map(
+                                  (o) => DropdownMenuItem<String>(
+                                    value: o.key,
+                                    child: Text(
+                                      o.label,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                )
+                                .toList(),
+                            onChanged: (val) {
+                              if (val != null) {
+                                setState(() {
+                                  _selectedFaturaKey = val;
+                                });
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
+                  );
+                },
+              )
+            else
+              Observer(
+                builder: (context) {
+                  final accounts = Core.financasController.contasList;
+                  return DropdownButtonFormField<String>(
+                    isExpanded: true,
+                    initialValue: _selectedContaId,
+                    decoration: InputDecoration(
+                      labelText: _tipo == 'transferencia'
+                          ? 'Conta de Origem'
+                          : 'Conta',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: const Tooltip(
+                        triggerMode: TooltipTriggerMode.tap,
+                        message: 'Conta de onde sairá ou entrará o recurso.',
+                        child: Icon(Icons.info_outline, size: 20),
+                      ),
+                    ),
+                    items: accounts.map((c) {
+                      return DropdownMenuItem(
+                        value: c.id,
+                        child: Text(
+                          '${c.name} (Saldo: ${c.saldoAtual.toCurrency()})',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      setState(() {
+                        _selectedContaId = val;
+                      });
+                    },
+                    validator: (value) {
+                      if (value == null) {
+                        return 'Selecione a conta.';
+                      }
+                      return null;
+                    },
+                  );
+                },
+              ),
             if (_tipo == 'transferencia') ...[
               const SizedBox(height: 16),
               Observer(

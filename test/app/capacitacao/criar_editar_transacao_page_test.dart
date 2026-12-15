@@ -1,6 +1,7 @@
 import 'package:appwrite/models.dart' as models;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobx/mobx.dart' as mobx;
 import 'package:ppvdigital/app/capacitacao/criar_editar_transacao_page.dart';
@@ -11,6 +12,7 @@ import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/enums.dart';
 import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
@@ -47,6 +49,8 @@ class MockLoginControllerForPage extends LoginController {
 
 class MockRepoForPage implements FinancasRepository {
   final List<List<Map<String, dynamic>>> capturedBatches = [];
+  final List<CartaoCreditoModel> cartoes = [];
+  final List<FaturaModel> faturas = [];
 
   @override
   Future<String?> getSetting(String key) async => null;
@@ -126,11 +130,16 @@ class MockRepoForPage implements FinancasRepository {
     required String usuarioId,
     bool forceLocal = false,
     DateTime? lastSyncedAt,
-  }) async => [];
+  }) async => List.from(cartoes);
   @override
   Future<CartaoCreditoModel?> createCartao({
     required CartaoCreditoModel cartao,
-  }) async => cartao.copyWith(id: 'card_1');
+  }) async {
+    final created = cartao.copyWith(id: 'card_${cartoes.length + 1}');
+    cartoes.add(created);
+    return created;
+  }
+
   @override
   Future<bool> updateCartao({required CartaoCreditoModel cartao}) async => true;
   @override
@@ -141,10 +150,13 @@ class MockRepoForPage implements FinancasRepository {
     String? cartaoId,
     bool forceLocal = false,
     DateTime? lastSyncedAt,
-  }) async => [];
+  }) async => List.from(faturas);
   @override
-  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async =>
-      fatura.copyWith(id: 'fat_1');
+  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
+    final created = fatura.copyWith(id: 'fat_${fatura.ano}_${fatura.mes}');
+    faturas.add(created);
+    return created;
+  }
   @override
   Future<bool> updateFatura({required FaturaModel fatura}) async => true;
   @override
@@ -677,4 +689,225 @@ void main() {
       expect(updateData['valor'], 250.0);
     },
   );
+
+  group('CriarEditarTransacaoPage - Cartão de Crédito', () {
+    setUpAll(() async {
+      await initializeDateFormatting('pt_BR');
+    });
+
+    final cartaoNu = CartaoCreditoModel(
+      id: 'card_1',
+      userId: 'user123',
+      nome: 'Nubank UV',
+    );
+
+    testWidgets(
+      'Alternar para Cartão de Crédito oculta Consolidada, exibe Data da Compra e recalcula fatura após o fechamento',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        FinancasController.defaultDataCompetencia = DateTime(2026, 12, 2);
+        addTearDown(() => FinancasController.defaultDataCompetencia = null);
+
+        mobx.runInAction(() {
+          financasController.cartoesList.add(cartaoNu);
+        });
+        mockRepo.cartoes.add(cartaoNu);
+
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: Scaffold(body: CriarEditarTransacaoPage()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Consolidada:'), findsOneWidget);
+        expect(find.byKey(const Key('meio_cartao_chip')), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('meio_cartao_chip')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Consolidada:'), findsNothing);
+        expect(find.textContaining('Data da Compra:'), findsOneWidget);
+        expect(
+          find.byKey(const Key('transacao_cartao_dropdown')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const Key('transacao_fatura_dropdown')),
+          findsOneWidget,
+        );
+        // Compra em 02/12/2026 (fechamento 03/12/2026) -> Fatura 12/2026
+        expect(find.textContaining('Fatura 12/2026'), findsOneWidget);
+
+        // Altera Data da Compra para 05/12/2026 (após fechamento 03/12) -> Fatura 01/2027
+        await tester.tap(find.byKey(const Key('transacao_data_button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('5'));
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Fatura 01/2027'), findsOneWidget);
+
+        // Troca manual no dropdown Fatura para 02/2027
+        await tester.tap(find.byKey(const Key('transacao_fatura_dropdown')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.textContaining('Fatura 02/2027').last);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Descrição'),
+          'Compra Crédito Manual',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Valor (R\$)'),
+          '150',
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Salvar'));
+        await tester.pumpAndSettle();
+
+        expect(mockRepo.capturedBatches, hasLength(1));
+        final createOp = mockRepo.capturedBatches.first.firstWhere(
+          (op) => op['action'] == 'create',
+        );
+        final txData = createOp['data'] as Map<String, dynamic>;
+        expect(txData['cartaoCredito'], 'card_1');
+        expect(txData['fatura'], 'fat_2027_2');
+        expect(txData['consolidada'], isFalse);
+        expect(txData['conta'], isNull);
+        expect(
+          DateTime.parse(txData['dataCompra'] as String).day,
+          equals(5),
+        );
+      },
+    );
+
+    testWidgets(
+      'Argumento inicial initialCartaoCredito abre pré-configurado e aceita estorno (receita) e parcelamento',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        FinancasController.defaultDataCompetencia = DateTime(2026, 12, 2);
+        addTearDown(() => FinancasController.defaultDataCompetencia = null);
+
+        mobx.runInAction(() {
+          financasController.cartoesList.add(cartaoNu);
+        });
+        mockRepo.cartoes.add(cartaoNu);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CriarEditarTransacaoPage(initialCartaoCredito: cartaoNu),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Consolidada:'), findsNothing);
+        expect(find.textContaining('Data da Compra:'), findsOneWidget);
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Descrição'),
+          'Notebook Gamer',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Valor (R\$)'),
+          '300',
+        );
+
+        // Marca recorrência com 3 parcelas
+        await tester.tap(
+          find.text('Repetir esta transação (Recorrência)'),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Nº Parcelas'),
+          '3',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Salvar'));
+        await tester.pumpAndSettle();
+
+        expect(mockRepo.capturedBatches, hasLength(1));
+        final creates = mockRepo.capturedBatches.first
+            .where((op) => op['action'] == 'create')
+            .toList();
+        expect(creates.length, 3);
+        final createDatas = creates
+            .map((op) => op['data'] as Map<String, dynamic>)
+            .toList();
+        expect(createDatas[0]['fatura'], 'fat_2026_12');
+        expect(createDatas[1]['fatura'], 'fat_2027_1');
+        expect(createDatas[2]['fatura'], 'fat_2027_2');
+        expect(
+          createDatas.every(
+            (data) =>
+                data['cartaoCredito'] == 'card_1' &&
+                data['consolidada'] == false,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    testWidgets(
+      'Permite criar estorno (receita) vinculado a cartão de crédito',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 2400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        FinancasController.defaultDataCompetencia = DateTime(2026, 12, 2);
+        addTearDown(() => FinancasController.defaultDataCompetencia = null);
+
+        mobx.runInAction(() {
+          financasController.cartoesList.add(cartaoNu);
+        });
+        mockRepo.cartoes.add(cartaoNu);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CriarEditarTransacaoPage(initialCartaoCredito: cartaoNu),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Troca Tipo para Receita (estorno)
+        await tester.tap(find.text('Despesa').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Receita').last);
+        await tester.pumpAndSettle();
+
+        expect(find.text('Consolidada:'), findsNothing);
+        expect(find.textContaining('Data da Compra:'), findsOneWidget);
+
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Descrição'),
+          'Estorno Loja',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Valor (R\$)'),
+          '80',
+        );
+        await tester.tap(find.widgetWithText(ElevatedButton, 'Salvar'));
+        await tester.pumpAndSettle();
+
+        final createOp = mockRepo.capturedBatches.first.firstWhere(
+          (op) => op['action'] == 'create',
+        );
+        final createData = createOp['data'] as Map<String, dynamic>;
+        expect(createData['tipo'], TipoTransacao.receita.value);
+        expect(createData['cartaoCredito'], 'card_1');
+        expect(createData['consolidada'], isFalse);
+      },
+    );
+  });
 }
