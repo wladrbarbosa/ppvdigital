@@ -6,10 +6,12 @@ import 'package:mobx/mobx.dart' as mobx;
 import 'package:ppvdigital/app/capacitacao/criar_editar_transacao_page.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
 import 'package:ppvdigital/app/login/login_controller.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
 import 'package:ppvdigital/repositories/financas_repository.dart';
@@ -120,9 +122,38 @@ class MockRepoForPage implements FinancasRepository {
     DateTime? lastSyncedAt,
   }) async => [];
   @override
+  Future<List<CartaoCreditoModel>> getCartoes({
+    required String usuarioId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async => [];
+  @override
+  Future<CartaoCreditoModel?> createCartao({
+    required CartaoCreditoModel cartao,
+  }) async => cartao.copyWith(id: 'card_1');
+  @override
+  Future<bool> updateCartao({required CartaoCreditoModel cartao}) async => true;
+  @override
+  Future<bool> deleteCartao({required String id}) async => true;
+  @override
+  Future<List<FaturaModel>> getFaturas({
+    required String usuarioId,
+    String? cartaoId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async => [];
+  @override
+  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async =>
+      fatura.copyWith(id: 'fat_1');
+  @override
+  Future<bool> updateFatura({required FaturaModel fatura}) async => true;
+  @override
+  Future<bool> deleteFatura({required String id}) async => true;
+  @override
   Future<List<TransacaoModel>> getTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
     bool forceLocal = false,
@@ -132,6 +163,7 @@ class MockRepoForPage implements FinancasRepository {
   Future<Set<String>> getActiveTransacaoIdsInMonth({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
   }) async => {};
@@ -168,6 +200,14 @@ class MockRepoForPage implements FinancasRepository {
   Stream<List<ContaModel>> watchContas({required String usuarioId}) =>
       Stream.value([]);
   @override
+  Stream<List<CartaoCreditoModel>> watchCartoes({required String usuarioId}) =>
+      Stream.value([]);
+  @override
+  Stream<List<FaturaModel>> watchFaturas({
+    required String usuarioId,
+    String? cartaoId,
+  }) => Stream.value([]);
+  @override
   Stream<List<CategoriaTransacaoModel>> watchCategorias({
     required String usuarioId,
   }) => Stream.value([]);
@@ -178,6 +218,7 @@ class MockRepoForPage implements FinancasRepository {
   Stream<List<TransacaoModel>> watchTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
   }) => Stream.value([]);
 }

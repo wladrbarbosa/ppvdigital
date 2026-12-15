@@ -4,10 +4,12 @@ import 'dart:developer';
 import 'package:appwrite/appwrite.dart';
 import 'package:drift/drift.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/local/app_database.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
@@ -127,6 +129,66 @@ class DriftFinancasRepository implements FinancasRepository {
     );
   }
 
+  CartoesCreditoCompanion toCartaoCompanion(CartaoCreditoModel model) {
+    return CartoesCreditoCompanion.insert(
+      remoteId: model.id,
+      userId: model.userId,
+      nome: model.nome,
+      modoFechamento: Value(model.modoFechamento),
+      diaFechamento: Value(model.diaFechamento),
+      diaVencimento: Value(model.diaVencimento),
+      limite: Value(model.limite),
+      contaPagamentoId: Value(model.contaPagamentoId),
+      corHex: Value(model.corHex),
+      arquivado: Value(model.arquivado),
+    );
+  }
+
+  CartaoCreditoModel toCartaoDomain(CartoesCreditoData row) {
+    return CartaoCreditoModel(
+      id: row.remoteId,
+      userId: row.userId,
+      nome: row.nome,
+      modoFechamento: row.modoFechamento,
+      diaFechamento: row.diaFechamento,
+      diaVencimento: row.diaVencimento,
+      limite: row.limite,
+      contaPagamentoId: row.contaPagamentoId,
+      corHex: row.corHex,
+      arquivado: row.arquivado,
+    );
+  }
+
+  FaturasCompanion toFaturaCompanion(FaturaModel model) {
+    return FaturasCompanion.insert(
+      remoteId: model.id,
+      userId: model.userId,
+      cartaoId: model.cartaoId,
+      ano: model.ano,
+      mes: model.mes,
+      dataFechamento: model.dataFechamento,
+      dataVencimento: model.dataVencimento,
+      status: Value(model.status),
+      valorTotal: Value(model.valorTotal),
+      valorPago: Value(model.valorPago),
+    );
+  }
+
+  FaturaModel toFaturaDomain(Fatura row) {
+    return FaturaModel(
+      id: row.remoteId,
+      userId: row.userId,
+      cartaoId: row.cartaoId,
+      ano: row.ano,
+      mes: row.mes,
+      dataFechamento: row.dataFechamento,
+      dataVencimento: row.dataVencimento,
+      status: row.status,
+      valorTotal: row.valorTotal,
+      valorPago: row.valorPago,
+    );
+  }
+
   TransacaosCompanion toTransacaoCompanion(TransacaoModel model) {
     return TransacaosCompanion.insert(
       remoteId: model.id,
@@ -134,9 +196,12 @@ class DriftFinancasRepository implements FinancasRepository {
       valor: model.valor,
       tipo: model.tipo,
       dataCompetencia: model.dataCompetencia,
+      dataCompra: Value(model.dataCompra),
       consolidada: Value(model.consolidada),
       contaId: Value(model.conta?.id),
       contaDestinoId: Value(model.contaDestino?.id),
+      cartaoCreditoId: Value(model.cartaoCredito?.id),
+      faturaId: Value(model.fatura?.id),
       categoriaId: Value(model.categoria?.id),
       devedorContatoId: Value(model.devedorContato?.id),
       credorContatoId: Value(model.credorContato?.id),
@@ -150,18 +215,49 @@ class DriftFinancasRepository implements FinancasRepository {
     required Map<String, ContaModel> contasMap,
     required Map<String, ContatoModel> contatosMap,
     required Map<String, CategoriaTransacaoModel> categoriasMap,
+    Map<String, CartaoCreditoModel> cartoesMap = const {},
+    Map<String, FaturaModel> faturasMap = const {},
   }) {
+    CartaoCreditoModel? resolvedCartao;
+    if (row.cartaoCreditoId != null && row.cartaoCreditoId!.isNotEmpty) {
+      resolvedCartao =
+          cartoesMap[row.cartaoCreditoId] ??
+          CartaoCreditoModel(
+            id: row.cartaoCreditoId!,
+            userId: '',
+            nome: '',
+          );
+    }
+
+    FaturaModel? resolvedFatura;
+    if (row.faturaId != null && row.faturaId!.isNotEmpty) {
+      resolvedFatura =
+          faturasMap[row.faturaId] ??
+          FaturaModel(
+            id: row.faturaId!,
+            userId: '',
+            cartaoId: row.cartaoCreditoId ?? '',
+            ano: row.dataCompetencia.year,
+            mes: row.dataCompetencia.month,
+            dataFechamento: row.dataCompetencia,
+            dataVencimento: row.dataCompetencia,
+          );
+    }
+
     return TransacaoModel(
       id: row.remoteId,
       descricao: row.descricao,
       valor: row.valor,
       tipo: row.tipo,
       dataCompetencia: row.dataCompetencia,
+      dataCompra: row.dataCompra,
       consolidada: row.consolidada,
       conta: row.contaId != null ? contasMap[row.contaId] : null,
       contaDestino: row.contaDestinoId != null
           ? contasMap[row.contaDestinoId]
           : null,
+      cartaoCredito: resolvedCartao,
+      fatura: resolvedFatura,
       categoria: row.categoriaId != null
           ? categoriasMap[row.categoriaId]
           : null,
@@ -390,6 +486,232 @@ class DriftFinancasRepository implements FinancasRepository {
   }
 
   @override
+  Future<List<CartaoCreditoModel>> getCartoes({
+    required String usuarioId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async {
+    final localQuery = database.select(database.cartoesCredito)
+      ..where((c) => c.userId.equals(usuarioId));
+    final local = await localQuery.get();
+    final localList = local.map(toCartaoDomain).toList();
+
+    if (forceLocal) {
+      return localList;
+    }
+
+    await flushPendingSyncs();
+
+    try {
+      final remote = await remoteRepository.getCartoes(
+        usuarioId: usuarioId,
+        lastSyncedAt: lastSyncedAt,
+      );
+      if (remote.isNotEmpty || lastSyncedAt == null) {
+        await database.transaction(() async {
+          if (lastSyncedAt == null) {
+            await (database.delete(database.cartoesCredito)
+                  ..where((c) => c.userId.equals(usuarioId)))
+                .go();
+          }
+          for (final item in remote) {
+            await _upsertCartao(item);
+          }
+        });
+      }
+      if (lastSyncedAt != null) {
+        final fullRemote =
+            await remoteRepository.getCartoes(usuarioId: usuarioId);
+        final remoteIds = fullRemote.map((c) => c.id).toSet();
+        final pendingIds = await _getPendingIds();
+        final localRows = await localQuery.get();
+        for (final row in localRows) {
+          if (!remoteIds.contains(row.remoteId) &&
+              !pendingIds.contains(row.remoteId)) {
+            await (database.delete(database.cartoesCredito)
+                  ..where((c) => c.remoteId.equals(row.remoteId)))
+                .go();
+          }
+        }
+      }
+      return (await localQuery.get()).map(toCartaoDomain).toList();
+    } catch (e) {
+      log('Offline cartoes load fallback: $e');
+      return localList;
+    }
+  }
+
+  @override
+  Future<CartaoCreditoModel?> createCartao({
+    required CartaoCreditoModel cartao,
+  }) async {
+    final created = await remoteRepository.createCartao(cartao: cartao);
+    if (created != null) {
+      await _upsertCartao(created);
+    }
+    return created;
+  }
+
+  @override
+  Future<bool> updateCartao({required CartaoCreditoModel cartao}) async {
+    await _upsertCartao(cartao);
+
+    final pendingItem = {
+      'actionType': 'updateCartao',
+      'id': cartao.id,
+      'cartao': cartao.toMap(),
+    };
+    await _addPendingSync(pendingItem);
+
+    try {
+      await remoteRepository.updateCartao(cartao: cartao);
+      final syncs = await _getPendingSyncs();
+      syncs.removeWhere(
+        (item) =>
+            item['actionType'] == 'updateCartao' && item['id'] == cartao.id,
+      );
+      await _savePendingSyncs(syncs);
+      return true;
+    } catch (e) {
+      log('Remote update cartao failed: $e. Saved to offline queue.');
+      return true;
+    }
+  }
+
+  @override
+  Future<bool> deleteCartao({required String id}) async {
+    await (database.delete(database.cartoesCredito)
+          ..where((c) => c.remoteId.equals(id)))
+        .go();
+    try {
+      return await remoteRepository.deleteCartao(id: id);
+    } catch (e) {
+      log('Remote delete cartao failed: $e');
+      rethrow;
+    }
+  }
+
+  @override
+  Future<List<FaturaModel>> getFaturas({
+    required String usuarioId,
+    String? cartaoId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async {
+    final localQuery = database.select(database.faturas)
+      ..where((f) {
+        final userMatch = f.userId.equals(usuarioId);
+        if (cartaoId != null && cartaoId.isNotEmpty) {
+          return userMatch & f.cartaoId.equals(cartaoId);
+        }
+        return userMatch;
+      });
+    final local = await localQuery.get();
+    final localList = local.map(toFaturaDomain).toList();
+
+    if (forceLocal) {
+      return localList;
+    }
+
+    await flushPendingSyncs();
+
+    try {
+      final remote = await remoteRepository.getFaturas(
+        usuarioId: usuarioId,
+        cartaoId: cartaoId,
+        lastSyncedAt: lastSyncedAt,
+      );
+      if (remote.isNotEmpty || lastSyncedAt == null) {
+        await database.transaction(() async {
+          if (lastSyncedAt == null) {
+            final delQuery = database.delete(database.faturas)
+              ..where((f) {
+                final userMatch = f.userId.equals(usuarioId);
+                if (cartaoId != null && cartaoId.isNotEmpty) {
+                  return userMatch & f.cartaoId.equals(cartaoId);
+                }
+                return userMatch;
+              });
+            await delQuery.go();
+          }
+          for (final item in remote) {
+            await _upsertFatura(item);
+          }
+        });
+      }
+      if (lastSyncedAt != null) {
+        final fullRemote = await remoteRepository.getFaturas(
+          usuarioId: usuarioId,
+          cartaoId: cartaoId,
+        );
+        final remoteIds = fullRemote.map((f) => f.id).toSet();
+        final pendingIds = await _getPendingIds();
+        final localRows = await localQuery.get();
+        for (final row in localRows) {
+          if (!remoteIds.contains(row.remoteId) &&
+              !pendingIds.contains(row.remoteId)) {
+            await (database.delete(database.faturas)
+                  ..where((f) => f.remoteId.equals(row.remoteId)))
+                .go();
+          }
+        }
+      }
+      return (await localQuery.get()).map(toFaturaDomain).toList();
+    } catch (e) {
+      log('Offline faturas load fallback: $e');
+      return localList;
+    }
+  }
+
+  @override
+  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
+    final created = await remoteRepository.createFatura(fatura: fatura);
+    if (created != null) {
+      await _upsertFatura(created);
+    }
+    return created;
+  }
+
+  @override
+  Future<bool> updateFatura({required FaturaModel fatura}) async {
+    await _upsertFatura(fatura);
+
+    final pendingItem = {
+      'actionType': 'updateFatura',
+      'id': fatura.id,
+      'fatura': fatura.toMap(),
+    };
+    await _addPendingSync(pendingItem);
+
+    try {
+      await remoteRepository.updateFatura(fatura: fatura);
+      final syncs = await _getPendingSyncs();
+      syncs.removeWhere(
+        (item) =>
+            item['actionType'] == 'updateFatura' && item['id'] == fatura.id,
+      );
+      await _savePendingSyncs(syncs);
+      return true;
+    } catch (e) {
+      log('Remote update fatura failed: $e. Saved to offline queue.');
+      return true;
+    }
+  }
+
+  @override
+  Future<bool> deleteFatura({required String id}) async {
+    await (database.delete(database.faturas)
+          ..where((f) => f.remoteId.equals(id)))
+        .go();
+    try {
+      return await remoteRepository.deleteFatura(id: id);
+    } catch (e) {
+      log('Remote delete fatura failed: $e');
+      rethrow;
+    }
+  }
+
+  @override
   Future<List<CategoriaTransacaoModel>> getCategorias({
     required String usuarioId,
     bool forceLocal = false,
@@ -527,6 +849,7 @@ class DriftFinancasRepository implements FinancasRepository {
   Future<List<TransacaoModel>> getTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
     bool forceLocal = false,
@@ -537,14 +860,31 @@ class DriftFinancasRepository implements FinancasRepository {
         .get();
     final userContaIds = localContas.map((c) => c.remoteId).toSet();
 
-    final List<String> effectiveContaIds = (contaIds.isNotEmpty)
-        ? (userContaIds.isNotEmpty
-            ? contaIds.where((id) => userContaIds.contains(id)).toList()
-            : contaIds)
-        : userContaIds.toList();
+    final localCartoes = await (database.select(database.cartoesCredito)
+          ..where((c) => c.userId.equals(usuarioId)))
+        .get();
+    final userCartaoIds = localCartoes.map((c) => c.remoteId).toSet();
 
-    // If explicit contaIds were requested by caller, but none belong to the user, return empty
-    if (contaIds.isNotEmpty && userContaIds.isNotEmpty && effectiveContaIds.isEmpty) {
+    final localFaturas = await (database.select(database.faturas)
+          ..where((f) => f.userId.equals(usuarioId)))
+        .get();
+
+    final bool noExplicitScope = contaIds.isEmpty && cartaoIds.isEmpty;
+    final List<String> effectiveContaIds = noExplicitScope
+        ? userContaIds.toList()
+        : (userContaIds.isNotEmpty
+            ? contaIds.where((id) => userContaIds.contains(id)).toList()
+            : contaIds);
+    final List<String> effectiveCartaoIds = noExplicitScope
+        ? userCartaoIds.toList()
+        : (userCartaoIds.isNotEmpty
+            ? cartaoIds.where((id) => userCartaoIds.contains(id)).toList()
+            : cartaoIds);
+
+    // If explicit scopes were requested by caller, but none belong to the user, return empty
+    if (!noExplicitScope &&
+        effectiveContaIds.isEmpty &&
+        effectiveCartaoIds.isEmpty) {
       return [];
     }
 
@@ -556,6 +896,12 @@ class DriftFinancasRepository implements FinancasRepository {
     final contasMap = {
       for (final c in localContas) c.remoteId: toContaDomain(c),
     };
+    final cartoesMap = {
+      for (final c in localCartoes) c.remoteId: toCartaoDomain(c),
+    };
+    final faturasMap = {
+      for (final f in localFaturas) f.remoteId: toFaturaDomain(f),
+    };
     final contatosMap = {
       for (final c in localContatos) c.remoteId: toContatoDomain(c),
     };
@@ -563,13 +909,23 @@ class DriftFinancasRepository implements FinancasRepository {
       for (final c in localCategorias) c.remoteId: toCategoriaDomain(c),
     };
 
-    final localQuery = database.select(database.transacaos);
-    if (effectiveContaIds.isNotEmpty) {
-      localQuery.where(
-        (t) =>
+    Expression<bool> buildScopeExpr(Transacaos t) {
+      Expression<bool>? expr;
+      if (effectiveContaIds.isNotEmpty) {
+        expr =
             t.contaId.isIn(effectiveContaIds) |
-            t.contaDestinoId.isIn(effectiveContaIds),
-      );
+            t.contaDestinoId.isIn(effectiveContaIds);
+      }
+      if (effectiveCartaoIds.isNotEmpty) {
+        final cartaoExpr = t.cartaoCreditoId.isIn(effectiveCartaoIds);
+        expr = expr == null ? cartaoExpr : (expr | cartaoExpr);
+      }
+      return expr ?? const Constant(true);
+    }
+
+    final localQuery = database.select(database.transacaos);
+    if (effectiveContaIds.isNotEmpty || effectiveCartaoIds.isNotEmpty) {
+      localQuery.where(buildScopeExpr);
     }
 
     if (targetMonth != null) {
@@ -599,6 +955,8 @@ class DriftFinancasRepository implements FinancasRepository {
             contasMap: contasMap,
             contatosMap: contatosMap,
             categoriasMap: categoriasMap,
+            cartoesMap: cartoesMap,
+            faturasMap: faturasMap,
           ),
         )
         .toList();
@@ -613,6 +971,7 @@ class DriftFinancasRepository implements FinancasRepository {
       final remote = await remoteRepository.getTransacoes(
         usuarioId: usuarioId,
         contaIds: effectiveContaIds,
+        cartaoIds: effectiveCartaoIds,
         targetMonth: targetMonth,
         beforeDate: beforeDate,
         lastSyncedAt: lastSyncedAt,
@@ -622,12 +981,8 @@ class DriftFinancasRepository implements FinancasRepository {
         await database.transaction(() async {
           if (lastSyncedAt == null) {
             final deleteQuery = database.delete(database.transacaos);
-            if (effectiveContaIds.isNotEmpty) {
-              deleteQuery.where(
-                (t) =>
-                    t.contaId.isIn(effectiveContaIds) |
-                    t.contaDestinoId.isIn(effectiveContaIds),
-              );
+            if (effectiveContaIds.isNotEmpty || effectiveCartaoIds.isNotEmpty) {
+              deleteQuery.where(buildScopeExpr);
             }
             if (targetMonth != null) {
               final firstDayOfMonth = DateTime(
@@ -665,18 +1020,15 @@ class DriftFinancasRepository implements FinancasRepository {
         final activeIds = await remoteRepository.getActiveTransacaoIdsInMonth(
           usuarioId: usuarioId,
           contaIds: effectiveContaIds,
+          cartaoIds: effectiveCartaoIds,
           targetMonth: targetMonth,
           beforeDate: beforeDate,
         );
         final pendingIds = await _getPendingIds();
 
         final scopeQuery = database.select(database.transacaos);
-        if (effectiveContaIds.isNotEmpty) {
-          scopeQuery.where(
-            (t) =>
-                t.contaId.isIn(effectiveContaIds) |
-                t.contaDestinoId.isIn(effectiveContaIds),
-          );
+        if (effectiveContaIds.isNotEmpty || effectiveCartaoIds.isNotEmpty) {
+          scopeQuery.where(buildScopeExpr);
         }
         if (targetMonth != null) {
           final firstDayOfMonth = DateTime(targetMonth.year, targetMonth.month);
@@ -718,6 +1070,8 @@ class DriftFinancasRepository implements FinancasRepository {
               contasMap: contasMap,
               contatosMap: contatosMap,
               categoriasMap: categoriasMap,
+              cartoesMap: cartoesMap,
+              faturasMap: faturasMap,
             ),
           )
           .toList();
@@ -731,6 +1085,7 @@ class DriftFinancasRepository implements FinancasRepository {
   Future<Set<String>> getActiveTransacaoIdsInMonth({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
   }) async {
@@ -738,6 +1093,7 @@ class DriftFinancasRepository implements FinancasRepository {
       return await remoteRepository.getActiveTransacaoIdsInMonth(
         usuarioId: usuarioId,
         contaIds: contaIds,
+        cartaoIds: cartaoIds,
         targetMonth: targetMonth,
         beforeDate: beforeDate,
       );
@@ -757,6 +1113,8 @@ class DriftFinancasRepository implements FinancasRepository {
     } catch (e) {
       log('Offline recurrence series load fallback: $e');
       final localContas = await database.select(database.contas).get();
+      final localCartoes = await database.select(database.cartoesCredito).get();
+      final localFaturas = await database.select(database.faturas).get();
       final localContatos = await database.select(database.contatos).get();
       final localCategorias = await database
           .select(database.categoriaTransacoes)
@@ -764,6 +1122,12 @@ class DriftFinancasRepository implements FinancasRepository {
 
       final contasMap = {
         for (final c in localContas) c.remoteId: toContaDomain(c),
+      };
+      final cartoesMap = {
+        for (final c in localCartoes) c.remoteId: toCartaoDomain(c),
+      };
+      final faturasMap = {
+        for (final f in localFaturas) f.remoteId: toFaturaDomain(f),
       };
       final contatosMap = {
         for (final c in localContatos) c.remoteId: toContatoDomain(c),
@@ -784,6 +1148,8 @@ class DriftFinancasRepository implements FinancasRepository {
               contasMap: contasMap,
               contatosMap: contatosMap,
               categoriasMap: categoriasMap,
+              cartoesMap: cartoesMap,
+              faturasMap: faturasMap,
             ),
           )
           .toList();
@@ -992,6 +1358,29 @@ class DriftFinancasRepository implements FinancasRepository {
   }
 
   @override
+  Stream<List<CartaoCreditoModel>> watchCartoes({required String usuarioId}) {
+    final query = database.select(database.cartoesCredito)
+      ..where((c) => c.userId.equals(usuarioId));
+    return query.watch().map((rows) => rows.map(toCartaoDomain).toList());
+  }
+
+  @override
+  Stream<List<FaturaModel>> watchFaturas({
+    required String usuarioId,
+    String? cartaoId,
+  }) {
+    final query = database.select(database.faturas)
+      ..where((f) {
+        final userMatch = f.userId.equals(usuarioId);
+        if (cartaoId != null && cartaoId.isNotEmpty) {
+          return userMatch & f.cartaoId.equals(cartaoId);
+        }
+        return userMatch;
+      });
+    return query.watch().map((rows) => rows.map(toFaturaDomain).toList());
+  }
+
+  @override
   Stream<List<CategoriaTransacaoModel>> watchCategorias({
     required String usuarioId,
   }) {
@@ -1004,6 +1393,7 @@ class DriftFinancasRepository implements FinancasRepository {
   Stream<List<TransacaoModel>> watchTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
   }) {
     final query = database.select(database.transacaos);
@@ -1031,6 +1421,18 @@ class DriftFinancasRepository implements FinancasRepository {
       }
       final localContas = await contasQuery.get();
 
+      final cartoesQuery = database.select(database.cartoesCredito);
+      if (usuarioId.isNotEmpty) {
+        cartoesQuery.where((c) => c.userId.equals(usuarioId));
+      }
+      final localCartoes = await cartoesQuery.get();
+
+      final faturasQuery = database.select(database.faturas);
+      if (usuarioId.isNotEmpty) {
+        faturasQuery.where((f) => f.userId.equals(usuarioId));
+      }
+      final localFaturas = await faturasQuery.get();
+
       final contatosQuery = database.select(database.contatos);
       if (usuarioId.isNotEmpty) {
         contatosQuery.where((c) => c.ownerId.equals(usuarioId));
@@ -1046,6 +1448,12 @@ class DriftFinancasRepository implements FinancasRepository {
       final contasMap = {
         for (final c in localContas) c.remoteId: toContaDomain(c),
       };
+      final cartoesMap = {
+        for (final c in localCartoes) c.remoteId: toCartaoDomain(c),
+      };
+      final faturasMap = {
+        for (final f in localFaturas) f.remoteId: toFaturaDomain(f),
+      };
       final contatosMap = {
         for (final c in localContatos) c.remoteId: toContatoDomain(c),
       };
@@ -1054,22 +1462,33 @@ class DriftFinancasRepository implements FinancasRepository {
       };
 
       final userContaIds = localContas.map((c) => c.remoteId).toSet();
+      final userCartaoIds = localCartoes.map((c) => c.remoteId).toSet();
+      final bool noExplicitScope = contaIds.isEmpty && cartaoIds.isEmpty;
 
-      final Set<String> validContaIds = (contaIds.isNotEmpty)
-          ? (userContaIds.isNotEmpty
+      final Set<String> validContaIds = noExplicitScope
+          ? userContaIds
+          : (userContaIds.isNotEmpty
               ? contaIds.where((id) => userContaIds.contains(id)).toSet()
-              : contaIds.toSet())
-          : userContaIds;
+              : contaIds.toSet());
+
+      final Set<String> validCartaoIds = noExplicitScope
+          ? userCartaoIds
+          : (userCartaoIds.isNotEmpty
+              ? cartaoIds.where((id) => userCartaoIds.contains(id)).toSet()
+              : cartaoIds.toSet());
 
       Iterable<Transacao> filtered = localTrans;
-      if (validContaIds.isNotEmpty) {
+      if (validContaIds.isNotEmpty || validCartaoIds.isNotEmpty) {
         filtered = filtered.where(
           (t) =>
               (t.contaId != null && validContaIds.contains(t.contaId)) ||
               (t.contaDestinoId != null &&
-                  validContaIds.contains(t.contaDestinoId)),
+                  validContaIds.contains(t.contaDestinoId)) ||
+              (t.cartaoCreditoId != null &&
+                  validCartaoIds.contains(t.cartaoCreditoId)),
         );
-      } else if (contaIds.isNotEmpty && userContaIds.isNotEmpty) {
+      } else if (!noExplicitScope &&
+          (userContaIds.isNotEmpty || userCartaoIds.isNotEmpty)) {
         filtered = [];
       }
 
@@ -1080,6 +1499,8 @@ class DriftFinancasRepository implements FinancasRepository {
               contasMap: contasMap,
               contatosMap: contatosMap,
               categoriasMap: categoriasMap,
+              cartoesMap: cartoesMap,
+              faturasMap: faturasMap,
             ),
           )
           .toList();
@@ -1149,6 +1570,20 @@ class DriftFinancasRepository implements FinancasRepository {
             name: name,
             saldoAtual: saldoAtual,
           );
+        } else if (actionType == 'updateCartao') {
+          final id = item['id'] as String;
+          final map = Map<String, dynamic>.from(item['cartao'] as Map);
+          map[r'$id'] = id;
+          await remoteRepository.updateCartao(
+            cartao: CartaoCreditoModel.fromMap(map),
+          );
+        } else if (actionType == 'updateFatura') {
+          final id = item['id'] as String;
+          final map = Map<String, dynamic>.from(item['fatura'] as Map);
+          map[r'$id'] = id;
+          await remoteRepository.updateFatura(
+            fatura: FaturaModel.fromMap(map),
+          );
         }
         remainingSyncs.remove(item);
       } catch (e) {
@@ -1204,6 +1639,32 @@ class DriftFinancasRepository implements FinancasRepository {
             final updateQuery = database.update(database.transacaos)
               ..where((t) => t.remoteId.equals(rowId));
             await updateQuery.write(companion);
+          }
+        } else if (tableId == Core.tableCartoesCredito) {
+          if (action == 'delete') {
+            await (database.delete(database.cartoesCredito)
+                  ..where((c) => c.remoteId.equals(rowId)))
+                .go();
+          } else if (action == 'create' && data != null) {
+            final map = Map<String, dynamic>.from(data)..[r'$id'] = rowId;
+            await _upsertCartao(CartaoCreditoModel.fromMap(map));
+          } else if (action == 'update' && data != null) {
+            await (database.update(database.cartoesCredito)
+                  ..where((c) => c.remoteId.equals(rowId)))
+                .write(_mapDataToCartaoCompanion(data));
+          }
+        } else if (tableId == Core.tableFaturas) {
+          if (action == 'delete') {
+            await (database.delete(database.faturas)
+                  ..where((f) => f.remoteId.equals(rowId)))
+                .go();
+          } else if (action == 'create' && data != null) {
+            final map = Map<String, dynamic>.from(data)..[r'$id'] = rowId;
+            await _upsertFatura(FaturaModel.fromMap(map));
+          } else if (action == 'update' && data != null) {
+            await (database.update(database.faturas)
+                  ..where((f) => f.remoteId.equals(rowId)))
+                .write(_mapDataToFaturaCompanion(data));
           }
         } else if (tableId == Core.tableDivisaoTransacoes) {
           if (action == 'create' && data != null) {
@@ -1304,6 +1765,87 @@ class DriftFinancasRepository implements FinancasRepository {
     return null;
   }
 
+  CartoesCreditoCompanion _mapDataToCartaoCompanion(
+    Map<String, dynamic> data,
+  ) {
+    return CartoesCreditoCompanion(
+      userId: data.containsKey('userId')
+          ? Value(data['userId'] as String? ?? '')
+          : const Value.absent(),
+      nome: data.containsKey('nome')
+          ? Value(data['nome'] as String? ?? '')
+          : const Value.absent(),
+      modoFechamento: data.containsKey('modoFechamento')
+          ? Value(data['modoFechamento'] as String? ?? 'dias_antes')
+          : const Value.absent(),
+      diaFechamento: data.containsKey('diaFechamento')
+          ? Value((data['diaFechamento'] as num?)?.toInt() ?? 7)
+          : const Value.absent(),
+      diaVencimento: data.containsKey('diaVencimento')
+          ? Value((data['diaVencimento'] as num?)?.toInt() ?? 10)
+          : const Value.absent(),
+      limite: data.containsKey('limite')
+          ? Value((data['limite'] as num?)?.toDouble())
+          : const Value.absent(),
+      contaPagamentoId: data.containsKey('contaPagamentoId')
+          ? Value(data['contaPagamentoId'] as String?)
+          : const Value.absent(),
+      corHex: data.containsKey('corHex')
+          ? Value(data['corHex'] as String?)
+          : const Value.absent(),
+      arquivado: data.containsKey('arquivado')
+          ? Value(data['arquivado'] as bool? ?? false)
+          : const Value.absent(),
+    );
+  }
+
+  FaturasCompanion _mapDataToFaturaCompanion(Map<String, dynamic> data) {
+    return FaturasCompanion(
+      userId: data.containsKey('userId')
+          ? Value(data['userId'] as String? ?? '')
+          : const Value.absent(),
+      cartaoId: data.containsKey('cartaoCredito') || data.containsKey('cartaoId')
+          ? Value(
+              _extractStringId(data['cartaoCredito']) ??
+                  (data['cartaoId'] as String? ?? ''),
+            )
+          : const Value.absent(),
+      ano: data.containsKey('ano')
+          ? Value((data['ano'] as num?)?.toInt() ?? DateTime.now().year)
+          : const Value.absent(),
+      mes: data.containsKey('mes')
+          ? Value((data['mes'] as num?)?.toInt() ?? DateTime.now().month)
+          : const Value.absent(),
+      dataFechamento: data.containsKey('dataFechamento')
+          ? Value(
+              data['dataFechamento'] is DateTime
+                  ? (data['dataFechamento'] as DateTime)
+                  : TransacaoModel.parseDateCompetencia(
+                      data['dataFechamento']?.toString() ?? '',
+                    ),
+            )
+          : const Value.absent(),
+      dataVencimento: data.containsKey('dataVencimento')
+          ? Value(
+              data['dataVencimento'] is DateTime
+                  ? (data['dataVencimento'] as DateTime)
+                  : TransacaoModel.parseDateCompetencia(
+                      data['dataVencimento']?.toString() ?? '',
+                    ),
+            )
+          : const Value.absent(),
+      status: data.containsKey('status')
+          ? Value(data['status'] as String? ?? 'aberta')
+          : const Value.absent(),
+      valorTotal: data.containsKey('valorTotal')
+          ? Value((data['valorTotal'] as num?)?.toDouble() ?? 0.0)
+          : const Value.absent(),
+      valorPago: data.containsKey('valorPago')
+          ? Value((data['valorPago'] as num?)?.toDouble() ?? 0.0)
+          : const Value.absent(),
+    );
+  }
+
   TransacaosCompanion _mapDataToTransacaoCompanion(Map<String, dynamic> data) {
     return TransacaosCompanion(
       descricao: data.containsKey('descricao')
@@ -1322,6 +1864,17 @@ class DriftFinancasRepository implements FinancasRepository {
                   data['dataCompetencia']?.toString() ?? '',
                 ))
           : const Value.absent(),
+      dataCompra: data.containsKey('dataCompra')
+          ? Value(
+              data['dataCompra'] == null
+                  ? null
+                  : (data['dataCompra'] is DateTime
+                        ? (data['dataCompra'] as DateTime)
+                        : TransacaoModel.parseDateCompetencia(
+                            data['dataCompra'].toString(),
+                          )),
+            )
+          : const Value.absent(),
       consolidada: data.containsKey('consolidada')
           ? Value(data['consolidada'] as bool? ?? false)
           : const Value.absent(),
@@ -1330,6 +1883,12 @@ class DriftFinancasRepository implements FinancasRepository {
           : const Value.absent(),
       contaDestinoId: data.containsKey('contaDestino')
           ? Value(_extractStringId(data['contaDestino']))
+          : const Value.absent(),
+      cartaoCreditoId: data.containsKey('cartaoCredito')
+          ? Value(_extractStringId(data['cartaoCredito']))
+          : const Value.absent(),
+      faturaId: data.containsKey('fatura')
+          ? Value(_extractStringId(data['fatura']))
           : const Value.absent(),
       categoriaId: data.containsKey('categoria')
           ? Value(_extractStringId(data['categoria']))
@@ -1362,9 +1921,19 @@ class DriftFinancasRepository implements FinancasRepository {
   ) {
     final contaId = _extractStringId(data['conta']);
     final contaDestinoId = _extractStringId(data['contaDestino']);
+    final cartaoId = _extractStringId(data['cartaoCredito']);
+    final faturaId = _extractStringId(data['fatura']);
     final categoriaId = _extractStringId(data['categoria']);
     final devedorContatoId = _extractStringId(data['devedorContato']);
     final credorContatoId = _extractStringId(data['credorContato']);
+
+    final DateTime? parsedDataCompra = data['dataCompra'] == null
+        ? null
+        : (data['dataCompra'] is DateTime
+              ? (data['dataCompra'] as DateTime)
+              : TransacaoModel.parseDateCompetencia(
+                  data['dataCompra'].toString(),
+                ));
 
     final String? recId = _extractStringId(data['recorrencia']);
     final TransacaoRecorrenciaModel? recorrenciaModel = data['recorrencia'] is Map
@@ -1385,8 +1954,13 @@ class DriftFinancasRepository implements FinancasRepository {
       valor: (data['valor'] as num?)?.toDouble() ?? 0.0,
       tipo: data['tipo'] as String? ?? 'despesa',
       dataCompetencia: data['dataCompetencia'] != null
-          ? TransacaoModel.parseDateCompetencia(data['dataCompetencia'] as String)
+          ? (data['dataCompetencia'] is DateTime
+                ? (data['dataCompetencia'] as DateTime)
+                : TransacaoModel.parseDateCompetencia(
+                    data['dataCompetencia'] as String,
+                  ))
           : DateTime.now(),
+      dataCompra: parsedDataCompra,
       consolidada: data['consolidada'] as bool? ?? false,
       conta: contaId != null
           ? ContaModel(id: contaId, name: '', saldoAtual: 0.0, userId: '')
@@ -1397,6 +1971,20 @@ class DriftFinancasRepository implements FinancasRepository {
               name: '',
               saldoAtual: 0.0,
               userId: '',
+            )
+          : null,
+      cartaoCredito: cartaoId != null
+          ? CartaoCreditoModel(id: cartaoId, userId: '', nome: '')
+          : null,
+      fatura: faturaId != null
+          ? FaturaModel(
+              id: faturaId,
+              userId: '',
+              cartaoId: cartaoId ?? '',
+              ano: DateTime.now().year,
+              mes: DateTime.now().month,
+              dataFechamento: DateTime.now(),
+              dataVencimento: DateTime.now(),
             )
           : null,
       categoria: CategoriaTransacaoModel(
@@ -1460,6 +2048,14 @@ class DriftFinancasRepository implements FinancasRepository {
           await (database.delete(database.contas)
                 ..where((c) => c.remoteId.equals(rowId)))
               .go();
+        } else if (tableId == Core.tableCartoesCredito) {
+          await (database.delete(database.cartoesCredito)
+                ..where((c) => c.remoteId.equals(rowId)))
+              .go();
+        } else if (tableId == Core.tableFaturas) {
+          await (database.delete(database.faturas)
+                ..where((f) => f.remoteId.equals(rowId)))
+              .go();
         } else if (tableId == Core.tableCategoriasTransacoes) {
           await (database.delete(database.categoriaTransacoes)
                 ..where((c) => c.remoteId.equals(rowId)))
@@ -1485,12 +2081,18 @@ class DriftFinancasRepository implements FinancasRepository {
         if (tableId == Core.tableTransacoes) {
           final model = TransacaoModel.fromMap(payload);
           final localContas = await database.select(database.contas).get();
+          final localCartoes =
+              await database.select(database.cartoesCredito).get();
           final userContaIds = localContas.map((c) => c.remoteId).toSet();
-          final bool isUserTx = userContaIds.isEmpty ||
+          final userCartaoIds = localCartoes.map((c) => c.remoteId).toSet();
+          final bool isUserTx =
+              (userContaIds.isEmpty && userCartaoIds.isEmpty) ||
               (model.conta != null &&
                   userContaIds.contains(model.conta!.id)) ||
               (model.contaDestino != null &&
-                  userContaIds.contains(model.contaDestino!.id));
+                  userContaIds.contains(model.contaDestino!.id)) ||
+              (model.cartaoCredito != null &&
+                  userCartaoIds.contains(model.cartaoCredito!.id));
           if (isUserTx) {
             await _upsertTransacao(model);
           }
@@ -1499,6 +2101,18 @@ class DriftFinancasRepository implements FinancasRepository {
           final currentUserId = Core.maybeLoginController?.userid;
           if (currentUserId == null || model.userId == currentUserId) {
             await _upsertConta(model);
+          }
+        } else if (tableId == Core.tableCartoesCredito) {
+          final model = CartaoCreditoModel.fromMap(payload);
+          final currentUserId = Core.maybeLoginController?.userid;
+          if (currentUserId == null || model.userId == currentUserId) {
+            await _upsertCartao(model);
+          }
+        } else if (tableId == Core.tableFaturas) {
+          final model = FaturaModel.fromMap(payload);
+          final currentUserId = Core.maybeLoginController?.userid;
+          if (currentUserId == null || model.userId == currentUserId) {
+            await _upsertFatura(model);
           }
         } else if (tableId == Core.tableCategoriasTransacoes) {
           final model = CategoriaTransacaoModel.fromMap(payload);
@@ -1527,6 +2141,18 @@ class DriftFinancasRepository implements FinancasRepository {
     await database
         .into(database.contas)
         .insert(toContaCompanion(model), mode: InsertMode.insertOrReplace);
+  }
+
+  Future<void> _upsertCartao(CartaoCreditoModel model) async {
+    await database
+        .into(database.cartoesCredito)
+        .insert(toCartaoCompanion(model), mode: InsertMode.insertOrReplace);
+  }
+
+  Future<void> _upsertFatura(FaturaModel model) async {
+    await database
+        .into(database.faturas)
+        .insert(toFaturaCompanion(model), mode: InsertMode.insertOrReplace);
   }
 
   Future<void> _upsertCategoria(CategoriaTransacaoModel model) async {

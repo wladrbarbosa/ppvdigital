@@ -26,6 +26,8 @@ class AppwriteRealtimeService {
       final List<String> channels = [
         'databases.$db.collections.${Core.tableTransacoes}.documents',
         'databases.$db.collections.${Core.tableContas}.documents',
+        'databases.$db.collections.${Core.tableCartoesCredito}.documents',
+        'databases.$db.collections.${Core.tableFaturas}.documents',
         'databases.$db.collections.${Core.tableCategoriasTransacoes}.documents',
         'databases.$db.collections.${Core.tableContatos}.documents',
         'databases.$db.collections.${Core.tableDivisaoTransacoes}.documents',

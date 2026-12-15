@@ -8,14 +8,18 @@ import 'package:ppvdigital/app/capacitacao/financas/financas_layout.dart';
 import 'package:ppvdigital/app/capacitacao/financas/widgets/exportar_transacoes_dialog.dart';
 import 'package:ppvdigital/app/login/login_controller.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/repositories/financas_repository.dart';
 
 class MockFinancasRepoForIntegration implements FinancasRepository {
   final List<ContaModel> contas = [];
+  final List<CartaoCreditoModel> cartoes = [];
+  final List<FaturaModel> faturas = [];
   final List<CategoriaTransacaoModel> categorias = [];
   final List<ContatoModel> contatos = [];
   final List<TransacaoModel> transacoes = [];
@@ -33,11 +37,25 @@ class MockFinancasRepoForIntegration implements FinancasRepository {
   Future<List<CategoriaTransacaoModel>> getCategorias({required String usuarioId, bool forceLocal = false, DateTime? lastSyncedAt}) async => categorias;
 
   @override
-  Future<List<TransacaoModel>> getTransacoes({required String usuarioId, required List<String> contaIds, DateTime? targetMonth, DateTime? beforeDate, bool forceLocal = false, DateTime? lastSyncedAt}) async => transacoes;
+  Future<List<CartaoCreditoModel>> getCartoes({required String usuarioId, bool forceLocal = false, DateTime? lastSyncedAt}) async => cartoes;
+
+  @override
+  Future<List<FaturaModel>> getFaturas({required String usuarioId, String? cartaoId, bool forceLocal = false, DateTime? lastSyncedAt}) async => faturas;
+
+  @override
+  Future<List<TransacaoModel>> getTransacoes({required String usuarioId, required List<String> contaIds, List<String> cartaoIds = const [], DateTime? targetMonth, DateTime? beforeDate, bool forceLocal = false, DateTime? lastSyncedAt}) async => transacoes;
 
   @override
   Stream<List<ContaModel>> watchContas({required String usuarioId, bool forceLocal = false}) =>
       Stream.value(contas);
+
+  @override
+  Stream<List<CartaoCreditoModel>> watchCartoes({required String usuarioId}) =>
+      Stream.value(cartoes);
+
+  @override
+  Stream<List<FaturaModel>> watchFaturas({required String usuarioId, String? cartaoId}) =>
+      Stream.value(faturas);
 
   @override
   Stream<List<CategoriaTransacaoModel>> watchCategorias({required String usuarioId, bool forceLocal = false}) =>
@@ -48,7 +66,7 @@ class MockFinancasRepoForIntegration implements FinancasRepository {
       Stream.value(contatos);
 
   @override
-  Stream<List<TransacaoModel>> watchTransacoes({required String usuarioId, required List<String> contaIds, DateTime? targetMonth, DateTime? beforeDate}) =>
+  Stream<List<TransacaoModel>> watchTransacoes({required String usuarioId, required List<String> contaIds, List<String> cartaoIds = const [], DateTime? targetMonth, DateTime? beforeDate}) =>
       Stream.value(transacoes);
 
   @override

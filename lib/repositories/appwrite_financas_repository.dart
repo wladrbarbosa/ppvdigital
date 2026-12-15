@@ -3,10 +3,12 @@ import 'dart:developer';
 import 'package:appwrite/appwrite.dart';
 import 'package:appwrite/models.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/repositories/financas_repository.dart';
 
@@ -128,6 +130,150 @@ class AppwriteFinancasRepository implements FinancasRepository {
   }
 
   @override
+  Future<List<CartaoCreditoModel>> getCartoes({
+    required String usuarioId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    final queries = [Query.equal('userId', usuarioId), Query.limit(5000)];
+    if (lastSyncedAt != null) {
+      queries.add(
+        Query.greaterThan(r'$updatedAt', lastSyncedAt.toIso8601String()),
+      );
+    }
+    final docs = await tablesDB.listRows(
+      databaseId: Core.databaseId,
+      tableId: Core.tableCartoesCredito,
+      queries: queries,
+    );
+    return docs.rows.map((d) {
+      final map = Map<String, dynamic>.from(d.data);
+      map[r'$id'] = d.$id;
+      return CartaoCreditoModel.fromMap(map);
+    }).toList();
+  }
+
+  @override
+  Future<CartaoCreditoModel?> createCartao({
+    required CartaoCreditoModel cartao,
+  }) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    final row = await tablesDB.createRow(
+      databaseId: Core.databaseId,
+      tableId: Core.tableCartoesCredito,
+      rowId: cartao.id.isNotEmpty ? cartao.id : ID.unique(),
+      data: cartao.toMap(),
+    );
+    final map = Map<String, dynamic>.from(row.data);
+    map[r'$id'] = row.$id;
+    return CartaoCreditoModel.fromMap(map);
+  }
+
+  @override
+  Future<bool> updateCartao({required CartaoCreditoModel cartao}) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    await tablesDB.updateRow(
+      databaseId: Core.databaseId,
+      tableId: Core.tableCartoesCredito,
+      rowId: cartao.id,
+      data: cartao.toMap(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> deleteCartao({required String id}) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    await tablesDB.deleteRow(
+      databaseId: Core.databaseId,
+      tableId: Core.tableCartoesCredito,
+      rowId: id,
+    );
+    return true;
+  }
+
+  @override
+  Future<List<FaturaModel>> getFaturas({
+    required String usuarioId,
+    String? cartaoId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    final queries = [
+      Query.equal('userId', usuarioId),
+      Query.limit(5000),
+      Query.select([
+        'userId',
+        'ano',
+        'mes',
+        'dataFechamento',
+        'dataVencimento',
+        'status',
+        'valorTotal',
+        'valorPago',
+        'cartaoCredito.*',
+      ]),
+    ];
+    if (cartaoId != null && cartaoId.isNotEmpty) {
+      queries.add(Query.equal('cartaoCredito', cartaoId));
+    }
+    if (lastSyncedAt != null) {
+      queries.add(
+        Query.greaterThan(r'$updatedAt', lastSyncedAt.toIso8601String()),
+      );
+    }
+    final docs = await tablesDB.listRows(
+      databaseId: Core.databaseId,
+      tableId: Core.tableFaturas,
+      queries: queries,
+    );
+    return docs.rows.map((d) {
+      final map = Map<String, dynamic>.from(d.data);
+      map[r'$id'] = d.$id;
+      return FaturaModel.fromMap(map);
+    }).toList();
+  }
+
+  @override
+  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    final row = await tablesDB.createRow(
+      databaseId: Core.databaseId,
+      tableId: Core.tableFaturas,
+      rowId: fatura.id.isNotEmpty ? fatura.id : ID.unique(),
+      data: fatura.toMap(),
+    );
+    final map = Map<String, dynamic>.from(row.data);
+    map[r'$id'] = row.$id;
+    return FaturaModel.fromMap(map);
+  }
+
+  @override
+  Future<bool> updateFatura({required FaturaModel fatura}) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    await tablesDB.updateRow(
+      databaseId: Core.databaseId,
+      tableId: Core.tableFaturas,
+      rowId: fatura.id,
+      data: fatura.toMap(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> deleteFatura({required String id}) async {
+    final TablesDB tablesDB = TablesDB(databases.client);
+    await tablesDB.deleteRow(
+      databaseId: Core.databaseId,
+      tableId: Core.tableFaturas,
+      rowId: id,
+    );
+    return true;
+  }
+
+  @override
   Future<List<CategoriaTransacaoModel>> getCategorias({
     required String usuarioId,
     bool forceLocal = false,
@@ -200,30 +346,83 @@ class AppwriteFinancasRepository implements FinancasRepository {
     return true;
   }
 
+  Future<void> _collectTransacoesByFieldChunks({
+    required TablesDB tablesDB,
+    required String fieldName,
+    required List<String> ids,
+    required List<String> baseQueries,
+    required Map<String, TransacaoModel> targetById,
+  }) async {
+    for (int k = 0; k < ids.length; k += 100) {
+      final chunk = ids.sublist(
+        k,
+        k + 100 > ids.length ? ids.length : k + 100,
+      );
+      final docs = await tablesDB.listRows(
+        databaseId: Core.databaseId,
+        tableId: Core.tableTransacoes,
+        queries: [Query.equal(fieldName, chunk), ...baseQueries],
+      );
+      for (final doc in docs.rows) {
+        if (targetById.containsKey(doc.$id)) continue;
+        final map = Map<String, dynamic>.from(doc.data);
+        map[r'$id'] = doc.$id;
+        targetById[doc.$id] = TransacaoModel.fromMap(map);
+      }
+    }
+  }
+
+  Future<void> _collectTransacaoIdsByFieldChunks({
+    required TablesDB tablesDB,
+    required String fieldName,
+    required List<String> ids,
+    required List<String> baseQueries,
+    required Set<String> targetIds,
+  }) async {
+    for (int k = 0; k < ids.length; k += 100) {
+      final chunk = ids.sublist(
+        k,
+        k + 100 > ids.length ? ids.length : k + 100,
+      );
+      final docs = await tablesDB.listRows(
+        databaseId: Core.databaseId,
+        tableId: Core.tableTransacoes,
+        queries: [Query.equal(fieldName, chunk), ...baseQueries],
+      );
+      for (final doc in docs.rows) {
+        targetIds.add(doc.$id);
+      }
+    }
+  }
+
   @override
   Future<List<TransacaoModel>> getTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
     bool forceLocal = false,
     DateTime? lastSyncedAt,
   }) async {
-    if (contaIds.isEmpty) {
+    if (contaIds.isEmpty && cartaoIds.isEmpty) {
       return [];
     }
 
     final TablesDB tablesDB = TablesDB(databases.client);
-    final List<TransacaoModel> loadedTrans = [];
+    final Map<String, TransacaoModel> loadedById = {};
 
     final List<String> selectFields = [
       'descricao',
       'valor',
       'tipo',
       'dataCompetencia',
+      'dataCompra',
       'consolidada',
       'conta.*',
       'contaDestino.*',
+      'cartaoCredito.*',
+      'fatura.*',
       'categoria.*',
       'recorrencia.*',
       'devedorContato.*',
@@ -266,53 +465,44 @@ class AppwriteFinancasRepository implements FinancasRepository {
     }
 
     if (contaIds.isNotEmpty) {
-      for (int k = 0; k < contaIds.length; k += 100) {
-        final chunkContaIds = contaIds.sublist(
-          k,
-          k + 100 > contaIds.length ? contaIds.length : k + 100,
-        );
-        final transDocs1 = await tablesDB.listRows(
-          databaseId: Core.databaseId,
-          tableId: Core.tableTransacoes,
-          queries: [Query.equal('conta', chunkContaIds), ...baseQueries],
-        );
-        for (final doc in transDocs1.rows) {
-          final map = Map<String, dynamic>.from(doc.data);
-          map['\$id'] = doc.$id;
-          loadedTrans.add(TransacaoModel.fromMap(map));
-        }
-      }
-
-      for (int k = 0; k < contaIds.length; k += 100) {
-        final chunkContaIds = contaIds.sublist(
-          k,
-          k + 100 > contaIds.length ? contaIds.length : k + 100,
-        );
-        final transDocs2 = await tablesDB.listRows(
-          databaseId: Core.databaseId,
-          tableId: Core.tableTransacoes,
-          queries: [Query.equal('contaDestino', chunkContaIds), ...baseQueries],
-        );
-        for (final doc in transDocs2.rows) {
-          final map = Map<String, dynamic>.from(doc.data);
-          map['\$id'] = doc.$id;
-          if (!loadedTrans.any((t) => t.id == doc.$id)) {
-            loadedTrans.add(TransacaoModel.fromMap(map));
-          }
-        }
-      }
+      await _collectTransacoesByFieldChunks(
+        tablesDB: tablesDB,
+        fieldName: 'conta',
+        ids: contaIds,
+        baseQueries: baseQueries,
+        targetById: loadedById,
+      );
+      await _collectTransacoesByFieldChunks(
+        tablesDB: tablesDB,
+        fieldName: 'contaDestino',
+        ids: contaIds,
+        baseQueries: baseQueries,
+        targetById: loadedById,
+      );
     }
-    return loadedTrans;
+
+    if (cartaoIds.isNotEmpty) {
+      await _collectTransacoesByFieldChunks(
+        tablesDB: tablesDB,
+        fieldName: 'cartaoCredito',
+        ids: cartaoIds,
+        baseQueries: baseQueries,
+        targetById: loadedById,
+      );
+    }
+
+    return loadedById.values.toList();
   }
 
   @override
   Future<Set<String>> getActiveTransacaoIdsInMonth({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
   }) async {
-    if (contaIds.isEmpty) return {};
+    if (contaIds.isEmpty && cartaoIds.isEmpty) return {};
     final TablesDB tablesDB = TablesDB(databases.client);
 
     final List<String> baseQueries = [
@@ -343,27 +533,30 @@ class AppwriteFinancasRepository implements FinancasRepository {
     }
 
     final Set<String> ids = {};
-    for (int k = 0; k < contaIds.length; k += 100) {
-      final chunkContaIds = contaIds.sublist(
-        k,
-        k + 100 > contaIds.length ? contaIds.length : k + 100,
+    if (contaIds.isNotEmpty) {
+      await _collectTransacaoIdsByFieldChunks(
+        tablesDB: tablesDB,
+        fieldName: 'conta',
+        ids: contaIds,
+        baseQueries: baseQueries,
+        targetIds: ids,
       );
-      final docs1 = await tablesDB.listRows(
-        databaseId: Core.databaseId,
-        tableId: Core.tableTransacoes,
-        queries: [Query.equal('conta', chunkContaIds), ...baseQueries],
+      await _collectTransacaoIdsByFieldChunks(
+        tablesDB: tablesDB,
+        fieldName: 'contaDestino',
+        ids: contaIds,
+        baseQueries: baseQueries,
+        targetIds: ids,
       );
-      for (final doc in docs1.rows) {
-        ids.add(doc.$id);
-      }
-      final docs2 = await tablesDB.listRows(
-        databaseId: Core.databaseId,
-        tableId: Core.tableTransacoes,
-        queries: [Query.equal('contaDestino', chunkContaIds), ...baseQueries],
+    }
+    if (cartaoIds.isNotEmpty) {
+      await _collectTransacaoIdsByFieldChunks(
+        tablesDB: tablesDB,
+        fieldName: 'cartaoCredito',
+        ids: cartaoIds,
+        baseQueries: baseQueries,
+        targetIds: ids,
       );
-      for (final doc in docs2.rows) {
-        ids.add(doc.$id);
-      }
     }
     return ids;
   }
@@ -383,9 +576,12 @@ class AppwriteFinancasRepository implements FinancasRepository {
           'valor',
           'tipo',
           'dataCompetencia',
+          'dataCompra',
           'consolidada',
           'conta.*',
           'contaDestino.*',
+          'cartaoCredito.*',
+          'fatura.*',
           'categoria.*',
           'recorrencia.*',
           'devedorContato.*',
@@ -640,6 +836,19 @@ class AppwriteFinancasRepository implements FinancasRepository {
   }
 
   @override
+  Stream<List<CartaoCreditoModel>> watchCartoes({required String usuarioId}) {
+    return const Stream.empty();
+  }
+
+  @override
+  Stream<List<FaturaModel>> watchFaturas({
+    required String usuarioId,
+    String? cartaoId,
+  }) {
+    return const Stream.empty();
+  }
+
+  @override
   Stream<List<CategoriaTransacaoModel>> watchCategorias({
     required String usuarioId,
   }) {
@@ -650,6 +859,7 @@ class AppwriteFinancasRepository implements FinancasRepository {
   Stream<List<TransacaoModel>> watchTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
   }) {
     return const Stream.empty();

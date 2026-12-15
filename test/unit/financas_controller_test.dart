@@ -3,10 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
 import 'package:ppvdigital/app/login/login_controller.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
 import 'package:ppvdigital/repositories/financas_repository.dart';
@@ -14,6 +16,8 @@ import 'package:ppvdigital/repositories/financas_repository.dart';
 class MockFinancasRepoForController implements FinancasRepository {
   final Map<String, String> settings = {};
   final List<ContaModel> contas = [];
+  final List<CartaoCreditoModel> cartoes = [];
+  final List<FaturaModel> faturas = [];
   final List<CategoriaTransacaoModel> categorias = [];
   final List<ContatoModel> contatos = [];
   final List<TransacaoModel> transacoes = [];
@@ -132,10 +136,57 @@ class MockFinancasRepoForController implements FinancasRepository {
   Future<List<ContatoModel>> getContatos({required String usuarioId, bool forceLocal = false, DateTime? lastSyncedAt}) async => contatos;
 
   @override
-  Future<List<TransacaoModel>> getTransacoes({required String usuarioId, required List<String> contaIds, DateTime? targetMonth, DateTime? beforeDate, bool forceLocal = false, DateTime? lastSyncedAt}) async => transacoes;
+  Future<List<CartaoCreditoModel>> getCartoes({required String usuarioId, bool forceLocal = false, DateTime? lastSyncedAt}) async => cartoes;
 
   @override
-  Future<Set<String>> getActiveTransacaoIdsInMonth({required String usuarioId, required List<String> contaIds, DateTime? targetMonth, DateTime? beforeDate}) async => transacoes.map((t) => t.id).toSet();
+  Future<CartaoCreditoModel?> createCartao({required CartaoCreditoModel cartao}) async {
+    final c = cartao.copyWith(id: cartao.id.isNotEmpty ? cartao.id : 'card_${cartoes.length + 1}');
+    cartoes.add(c);
+    return c;
+  }
+
+  @override
+  Future<bool> updateCartao({required CartaoCreditoModel cartao}) async {
+    final idx = cartoes.indexWhere((c) => c.id == cartao.id);
+    if (idx != -1) cartoes[idx] = cartao;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteCartao({required String id}) async {
+    cartoes.removeWhere((c) => c.id == id);
+    return true;
+  }
+
+  @override
+  Future<List<FaturaModel>> getFaturas({required String usuarioId, String? cartaoId, bool forceLocal = false, DateTime? lastSyncedAt}) async =>
+      cartaoId != null ? faturas.where((f) => f.cartaoId == cartaoId).toList() : faturas;
+
+  @override
+  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
+    final f = fatura.copyWith(id: fatura.id.isNotEmpty ? fatura.id : 'fat_${faturas.length + 1}');
+    faturas.add(f);
+    return f;
+  }
+
+  @override
+  Future<bool> updateFatura({required FaturaModel fatura}) async {
+    final idx = faturas.indexWhere((f) => f.id == fatura.id);
+    if (idx != -1) faturas[idx] = fatura;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteFatura({required String id}) async {
+    faturas.removeWhere((f) => f.id == id);
+    return true;
+  }
+
+  @override
+  Future<List<TransacaoModel>> getTransacoes({required String usuarioId, required List<String> contaIds, List<String> cartaoIds = const [], DateTime? targetMonth, DateTime? beforeDate, bool forceLocal = false, DateTime? lastSyncedAt}) async => transacoes;
+
+  @override
+  Future<Set<String>> getActiveTransacaoIdsInMonth({required String usuarioId, required List<String> contaIds, List<String> cartaoIds = const [], DateTime? targetMonth, DateTime? beforeDate}) async => transacoes.map((t) => t.id).toSet();
 
   @override
   Future<List<TransacaoModel>> getRecurrenceSeries({required String recurrenceId}) async {
@@ -180,13 +231,19 @@ class MockFinancasRepoForController implements FinancasRepository {
   Stream<List<ContaModel>> watchContas({required String usuarioId}) => Stream.value(contas);
 
   @override
+  Stream<List<CartaoCreditoModel>> watchCartoes({required String usuarioId}) => Stream.value(cartoes);
+
+  @override
+  Stream<List<FaturaModel>> watchFaturas({required String usuarioId, String? cartaoId}) => Stream.value(faturas);
+
+  @override
   Stream<List<CategoriaTransacaoModel>> watchCategorias({required String usuarioId}) => Stream.value(categorias);
 
   @override
   Stream<List<ContatoModel>> watchContatos({required String usuarioId}) => Stream.value(contatos);
 
   @override
-  Stream<List<TransacaoModel>> watchTransacoes({required String usuarioId, required List<String> contaIds, DateTime? targetMonth}) => Stream.value(transacoes);
+  Stream<List<TransacaoModel>> watchTransacoes({required String usuarioId, required List<String> contaIds, List<String> cartaoIds = const [], DateTime? targetMonth}) => Stream.value(transacoes);
 }
 
 class MockLoginControllerForUnitTest extends LoginController {

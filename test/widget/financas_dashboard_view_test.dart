@@ -13,16 +13,20 @@ import 'package:ppvdigital/app/capacitacao/financas/widgets/financas_dashboard_v
 import 'package:ppvdigital/app/login/login_controller.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/app_colors.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
 import 'package:ppvdigital/repositories/financas_repository.dart';
 
 class _MockFinancasRepo implements FinancasRepository {
   final List<ContaModel> contas = [];
+  final List<CartaoCreditoModel> cartoes = [];
+  final List<FaturaModel> faturas = [];
   final List<CategoriaTransacaoModel> categorias = [];
   final List<ContatoModel> contatos = [];
   final List<TransacaoModel> transacoes = [];
@@ -64,9 +68,25 @@ class _MockFinancasRepo implements FinancasRepository {
   }
 
   @override
+  Future<List<CartaoCreditoModel>> getCartoes({
+    required String usuarioId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async => cartoes;
+
+  @override
+  Future<List<FaturaModel>> getFaturas({
+    required String usuarioId,
+    String? cartaoId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async => faturas;
+
+  @override
   Future<List<TransacaoModel>> getTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
     bool forceLocal = false,
@@ -78,6 +98,17 @@ class _MockFinancasRepo implements FinancasRepository {
     required String usuarioId,
     bool forceLocal = false,
   }) => Stream.value(contas);
+
+  @override
+  Stream<List<CartaoCreditoModel>> watchCartoes({
+    required String usuarioId,
+  }) => Stream.value(cartoes);
+
+  @override
+  Stream<List<FaturaModel>> watchFaturas({
+    required String usuarioId,
+    String? cartaoId,
+  }) => Stream.value(faturas);
 
   @override
   Stream<List<CategoriaTransacaoModel>> watchCategorias({
@@ -95,6 +126,7 @@ class _MockFinancasRepo implements FinancasRepository {
   Stream<List<TransacaoModel>> watchTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
   }) => Stream.value(transacoes);

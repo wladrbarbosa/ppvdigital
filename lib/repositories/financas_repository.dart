@@ -1,7 +1,9 @@
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 
 abstract class FinancasRepository {
@@ -38,6 +40,33 @@ abstract class FinancasRepository {
 
   Future<bool> deleteConta({required String id});
 
+  Future<List<CartaoCreditoModel>> getCartoes({
+    required String usuarioId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  });
+
+  Future<CartaoCreditoModel?> createCartao({
+    required CartaoCreditoModel cartao,
+  });
+
+  Future<bool> updateCartao({required CartaoCreditoModel cartao});
+
+  Future<bool> deleteCartao({required String id});
+
+  Future<List<FaturaModel>> getFaturas({
+    required String usuarioId,
+    String? cartaoId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  });
+
+  Future<FaturaModel?> createFatura({required FaturaModel fatura});
+
+  Future<bool> updateFatura({required FaturaModel fatura});
+
+  Future<bool> deleteFatura({required String id});
+
   Future<List<CategoriaTransacaoModel>> getCategorias({
     required String usuarioId,
     bool forceLocal = false,
@@ -63,6 +92,7 @@ abstract class FinancasRepository {
   Future<List<TransacaoModel>> getTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
     bool forceLocal = false,
@@ -72,6 +102,7 @@ abstract class FinancasRepository {
   Future<Set<String>> getActiveTransacaoIdsInMonth({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
   });
@@ -113,6 +144,13 @@ abstract class FinancasRepository {
 
   Stream<List<ContaModel>> watchContas({required String usuarioId});
 
+  Stream<List<CartaoCreditoModel>> watchCartoes({required String usuarioId});
+
+  Stream<List<FaturaModel>> watchFaturas({
+    required String usuarioId,
+    String? cartaoId,
+  });
+
   Stream<List<CategoriaTransacaoModel>> watchCategorias({
     required String usuarioId,
   });
@@ -120,6 +158,7 @@ abstract class FinancasRepository {
   Stream<List<TransacaoModel>> watchTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
   });
 

@@ -1,7 +1,10 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
+import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/local/app_database.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
@@ -10,11 +13,80 @@ import 'package:ppvdigital/repositories/financas_repository.dart';
 
 class MockRemoteFinancasRepository implements FinancasRepository {
   List<TransacaoModel> transacoes = [];
+  List<CartaoCreditoModel> cartoes = [];
+  List<FaturaModel> faturas = [];
+
+  @override
+  Future<List<CartaoCreditoModel>> getCartoes({
+    required String usuarioId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async => cartoes;
+
+  @override
+  Future<CartaoCreditoModel?> createCartao({
+    required CartaoCreditoModel cartao,
+  }) async {
+    final created = cartao.copyWith(
+      id: cartao.id.isNotEmpty ? cartao.id : 'card_${cartoes.length + 1}',
+    );
+    cartoes.add(created);
+    return created;
+  }
+
+  @override
+  Future<bool> updateCartao({required CartaoCreditoModel cartao}) async {
+    final idx = cartoes.indexWhere((c) => c.id == cartao.id);
+    if (idx != -1) cartoes[idx] = cartao;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteCartao({required String id}) async {
+    cartoes.removeWhere((c) => c.id == id);
+    return true;
+  }
+
+  @override
+  Future<List<FaturaModel>> getFaturas({
+    required String usuarioId,
+    String? cartaoId,
+    bool forceLocal = false,
+    DateTime? lastSyncedAt,
+  }) async {
+    if (cartaoId != null && cartaoId.isNotEmpty) {
+      return faturas.where((f) => f.cartaoId == cartaoId).toList();
+    }
+    return faturas;
+  }
+
+  @override
+  Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
+    final created = fatura.copyWith(
+      id: fatura.id.isNotEmpty ? fatura.id : 'fat_${faturas.length + 1}',
+    );
+    faturas.add(created);
+    return created;
+  }
+
+  @override
+  Future<bool> updateFatura({required FaturaModel fatura}) async {
+    final idx = faturas.indexWhere((f) => f.id == fatura.id);
+    if (idx != -1) faturas[idx] = fatura;
+    return true;
+  }
+
+  @override
+  Future<bool> deleteFatura({required String id}) async {
+    faturas.removeWhere((f) => f.id == id);
+    return true;
+  }
 
   @override
   Future<List<TransacaoModel>> getTransacoes({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
     bool forceLocal = false,
@@ -27,6 +99,7 @@ class MockRemoteFinancasRepository implements FinancasRepository {
   Future<Set<String>> getActiveTransacaoIdsInMonth({
     required String usuarioId,
     required List<String> contaIds,
+    List<String> cartaoIds = const [],
     DateTime? targetMonth,
     DateTime? beforeDate,
   }) async {
@@ -648,5 +721,191 @@ void main() {
     expect(loaded!['tabIndex'], equals(2));
     expect(loaded['mostrarDivisoes'], equals(true));
     expect(loaded['selectedContas'], equals(['c1', 'c2']));
+  });
+
+  test('Cartões e Faturas: CRUD, watch e reconciliação incremental no Drift', () async {
+    final card = CartaoCreditoModel(
+      id: 'card_1',
+      userId: 'user1',
+      nome: 'Nubank',
+      diaVencimento: 5,
+      limite: 4000.0,
+    );
+
+    final createdCard = await driftRepository.createCartao(cartao: card);
+    expect(createdCard?.id, 'card_1');
+    expect((await driftRepository.watchCartoes(usuarioId: 'user1').first).length, 1);
+
+    await driftRepository.updateCartao(
+      cartao: createdCard!.copyWith(nome: 'Nubank Ultravioleta'),
+    );
+    expect(
+      (await driftRepository.getCartoes(usuarioId: 'user1', forceLocal: true)).first.nome,
+      'Nubank Ultravioleta',
+    );
+
+    final fatura = FaturaModel(
+      id: 'fat_1',
+      userId: 'user1',
+      cartaoId: 'card_1',
+      ano: 2026,
+      mes: 12,
+      dataFechamento: DateTime(2026, 11, 28),
+      dataVencimento: DateTime(2026, 12, 5),
+      valorTotal: 300.0,
+    );
+    await driftRepository.createFatura(fatura: fatura);
+    expect(
+      (await driftRepository.watchFaturas(usuarioId: 'user1', cartaoId: 'card_1').first).length,
+      1,
+    );
+
+    await driftRepository.updateFatura(
+      fatura: fatura.copyWith(valorPago: 150.0, status: 'parcial'),
+    );
+    final updatedFaturas = await driftRepository.getFaturas(
+      usuarioId: 'user1',
+      cartaoId: 'card_1',
+      forceLocal: true,
+    );
+    expect(updatedFaturas.first.status, 'parcial');
+    expect(updatedFaturas.first.valorPago, 150.0);
+
+    // Simula exclusão remota e verifica reconciliação incremental
+    remoteRepository.faturas.clear();
+    final afterReconcile = await driftRepository.getFaturas(
+      usuarioId: 'user1',
+      lastSyncedAt: DateTime(2026, 12),
+    );
+    expect(afterReconcile, isEmpty);
+
+    await driftRepository.deleteCartao(id: 'card_1');
+    expect(
+      await driftRepository.getCartoes(usuarioId: 'user1', forceLocal: true),
+      isEmpty,
+    );
+  });
+
+  test('Transações de cartão sem conta são sincronizadas, assistidas via watchTransacoes e atualizadas por batch/realtime', () async {
+    final card = CartaoCreditoModel(
+      id: 'card_1',
+      userId: 'user1',
+      nome: 'Nubank',
+      diaVencimento: 5,
+    );
+    final fatura = FaturaModel(
+      id: 'fat_1',
+      userId: 'user1',
+      cartaoId: 'card_1',
+      ano: 2026,
+      mes: 12,
+      dataFechamento: DateTime(2026, 11, 28),
+      dataVencimento: DateTime(2026, 12, 5),
+    );
+    remoteRepository.cartoes = [card];
+    remoteRepository.faturas = [fatura];
+    remoteRepository.transacoes = [
+      TransacaoModel(
+        id: 'tx_card_1',
+        descricao: 'Restaurante',
+        valor: 120.0,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 5),
+        dataCompra: DateTime(2026, 11, 20),
+        consolidada: false,
+        cartaoCredito: card,
+        fatura: fatura,
+        divisoes: const [],
+      ),
+    ];
+
+    await driftRepository.getCartoes(usuarioId: 'user1');
+    await driftRepository.getFaturas(usuarioId: 'user1');
+    final synced = await driftRepository.getTransacoes(
+      usuarioId: 'user1',
+      contaIds: [],
+      cartaoIds: ['card_1'],
+      targetMonth: DateTime(2026, 12),
+    );
+
+    expect(synced.length, 1);
+    expect(synced.first.isCartaoCredito, isTrue);
+    expect(synced.first.cartaoCredito?.nome, 'Nubank');
+    expect(synced.first.fatura?.id, 'fat_1');
+    expect(synced.first.dataCompra, DateTime(2026, 11, 20));
+
+    final watched = await driftRepository
+        .watchTransacoes(
+          usuarioId: 'user1',
+          contaIds: const [],
+          cartaoIds: const ['card_1'],
+          targetMonth: DateTime(2026, 12),
+        )
+        .first;
+    expect(watched.length, 1);
+    expect(watched.first.cartaoCredito?.id, 'card_1');
+
+    // Batch local para atualizar fatura e dataCompra de transação
+    await driftRepository.executeBatchOperations([
+      {
+        'action': 'update',
+        'tableId': Core.tableFaturas,
+        'rowId': 'fat_1',
+        'data': {'valorTotal': 220.0, 'status': 'fechada'},
+      },
+      {
+        'action': 'update',
+        'tableId': Core.tableTransacoes,
+        'rowId': 'tx_card_1',
+        'data': {'dataCompra': DateTime(2026, 11, 21).toIso8601String()},
+      },
+    ]);
+
+    final faturasPosBatch = await driftRepository.getFaturas(
+      usuarioId: 'user1',
+      forceLocal: true,
+    );
+    expect(faturasPosBatch.first.valorTotal, 220.0);
+    expect(faturasPosBatch.first.status, 'fechada');
+
+    // Realtime events para cartão, fatura e transação de cartão
+    await driftRepository.handleRealtimeEvent(
+      tableId: Core.tableCartoesCredito,
+      action: 'update',
+      payload: {
+        r'$id': 'card_1',
+        'userId': 'user1',
+        'nome': 'Nubank Black',
+        'diaVencimento': 5,
+      },
+    );
+    await driftRepository.handleRealtimeEvent(
+      tableId: Core.tableTransacoes,
+      action: 'create',
+      payload: {
+        r'$id': 'tx_rt_card',
+        'descricao': 'Compra Realtime',
+        'valor': 99.0,
+        'tipo': 'despesa',
+        'dataCompetencia': DateTime(2026, 12, 5).toIso8601String(),
+        'dataCompra': DateTime(2026, 11, 22).toIso8601String(),
+        'consolidada': false,
+        'cartaoCredito': 'card_1',
+        'fatura': 'fat_1',
+      },
+    );
+
+    final afterRt = await driftRepository.getTransacoes(
+      usuarioId: 'user1',
+      contaIds: const [],
+      cartaoIds: const ['card_1'],
+      targetMonth: DateTime(2026, 12),
+      forceLocal: true,
+    );
+    expect(afterRt.any((t) => t.id == 'tx_rt_card'), isTrue);
+    expect(
+      afterRt.firstWhere((t) => t.id == 'tx_rt_card').cartaoCredito?.nome,
+      'Nubank Black',
+    );
   });
 }
