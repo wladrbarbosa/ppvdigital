@@ -232,7 +232,11 @@ class AppwriteFinancasRepository implements FinancasRepository {
     return docs.rows.map((d) {
       final map = Map<String, dynamic>.from(d.data);
       map[r'$id'] = d.$id;
-      return FaturaModel.fromMap(map);
+      final parsed = FaturaModel.fromMap(map);
+      if (parsed.cartaoId.isEmpty && cartaoId != null && cartaoId.isNotEmpty) {
+        return parsed.copyWith(cartaoId: cartaoId);
+      }
+      return parsed;
     }).toList();
   }
 
@@ -247,7 +251,10 @@ class AppwriteFinancasRepository implements FinancasRepository {
     );
     final map = Map<String, dynamic>.from(row.data);
     map[r'$id'] = row.$id;
-    return FaturaModel.fromMap(map);
+    final parsed = FaturaModel.fromMap(map);
+    return parsed.cartaoId.isNotEmpty
+        ? parsed
+        : parsed.copyWith(cartaoId: fatura.cartaoId);
   }
 
   @override

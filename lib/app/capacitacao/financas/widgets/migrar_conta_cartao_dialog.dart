@@ -76,6 +76,7 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
   late List<TransacaoModel> _todasTransacoesConta;
   MigracaoCartaoPlano? _plano;
   MigracaoContaResultado? _resultado;
+  final Set<String> _faturasPassadasPagas = {};
 
   FinancasController get _controller =>
       widget.controller ?? Core.financasController;
@@ -182,8 +183,28 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
     );
     setState(() {
       _plano = plano;
+      final validPastKeys = _extractPastUnpaidKeys(plano);
+      _faturasPassadasPagas.removeWhere((k) => !validPastKeys.contains(k));
       _step = 1;
     });
+  }
+
+  Set<String> _extractPastUnpaidKeys(MigracaoCartaoPlano plano) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return {
+      for (final f in plano.faturas)
+        if (_isPastUnpaid(f, today)) f.competenciaKey,
+    };
+  }
+
+  bool _isPastUnpaid(MigracaoFaturaPreview f, DateTime today) {
+    final venc = DateTime(
+      f.dataVencimento.year,
+      f.dataVencimento.month,
+      f.dataVencimento.day,
+    );
+    return venc.isBefore(today) && (f.valorTotal - f.valorPago) > 0.009;
   }
 
   Future<void> _executeMigration() async {
@@ -199,6 +220,7 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
       todasTransacoesDaConta: _todasTransacoesConta,
       cartaoConfigurado: card,
       excluirContaAntiga: _excluirContaAntiga,
+      faturasPassadasComoPagas: Set<String>.from(_faturasPassadasPagas),
     );
 
     if (!mounted) return;
@@ -622,44 +644,193 @@ class _MigrarContaCartaoDialogState extends State<MigrarContaCartaoDialog> {
           ),
         ],
         const SizedBox(height: AppSpacing.md),
-        Text('Faturas previstas', style: textTheme.titleMedium),
-        const SizedBox(height: AppSpacing.sm),
-        if (plano.faturas.isEmpty)
-          Text(
-            'Nenhuma transação encontrada para migrar nesta conta.',
-            style: textTheme.bodySmall,
-          )
-        else
-          ...plano.faturas.map(
-            (f) => Container(
-              margin: const EdgeInsets.only(bottom: AppSpacing.xs),
-              padding: const EdgeInsets.all(AppSpacing.sm),
-              decoration: AppDecorations.card(
-                isDark: isDark,
-                shadows: AppShadows.none,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${f.mes.toString().padLeft(2, '0')}/${f.ano} • ${f.compras.length} item(ns)',
-                          style: textTheme.labelLarge,
+        Builder(
+          builder: (context) {
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            final pastUnpaidKeys = plano.faturas
+                .where((f) => _isPastUnpaid(f, today))
+                .map((f) => f.competenciaKey)
+                .toList();
+            final bool allPastSelected =
+                pastUnpaidKeys.isNotEmpty &&
+                pastUnpaidKeys.every(_faturasPassadasPagas.contains);
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.sm,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    Text('Faturas previstas', style: textTheme.titleMedium),
+                    if (pastUnpaidKeys.isNotEmpty)
+                      TextButton.icon(
+                        key: const Key('migrar_marcar_todas_passadas_button'),
+                        onPressed: () {
+                          setState(() {
+                            if (allPastSelected) {
+                              _faturasPassadasPagas.removeAll(pastUnpaidKeys);
+                            } else {
+                              _faturasPassadasPagas.addAll(pastUnpaidKeys);
+                            }
+                          });
+                        },
+                        icon: Icon(
+                          allPastSelected
+                              ? Icons.check_box_rounded
+                              : Icons.done_all_rounded,
+                          size: 18,
                         ),
-                        Text(
-                          'Venc. ${dateFmt.format(f.dataVencimento)} • ${StatusFatura.fromString(f.status).label}',
-                          style: textTheme.bodySmall,
+                        label: Text(
+                          allPastSelected
+                              ? 'Desmarcar todas passadas'
+                              : 'Marcar todas passadas',
                         ),
-                      ],
-                    ),
-                  ),
-                  Text(f.valorTotal.toCurrency(), style: textTheme.labelLarge),
-                ],
-              ),
-            ),
-          ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                if (plano.faturas.isEmpty)
+                  Text(
+                    'Nenhuma transação encontrada para migrar nesta conta.',
+                    style: textTheme.bodySmall,
+                  )
+                else
+                  ...plano.faturas.map((f) {
+                    final bool showPastToggle = _isPastUnpaid(f, today);
+                    final bool marcadaPaga =
+                        showPastToggle &&
+                        _faturasPassadasPagas.contains(f.competenciaKey);
+                    final StatusFatura effectiveStatus = marcadaPaga
+                        ? StatusFatura.paga
+                        : StatusFatura.fromString(f.status);
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      decoration: AppDecorations.card(
+                        isDark: isDark,
+                        shadows: AppShadows.none,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${f.mes.toString().padLeft(2, '0')}/${f.ano} • ${f.compras.length} item(ns)',
+                                      style: textTheme.labelLarge,
+                                    ),
+                                    const SizedBox(height: AppSpacing.xxs),
+                                    Wrap(
+                                      spacing: AppSpacing.xs,
+                                      runSpacing: AppSpacing.xxs,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          'Venc. ${dateFmt.format(f.dataVencimento)}',
+                                          style: textTheme.bodySmall,
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: AppSpacing.xs,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color:
+                                                effectiveStatus ==
+                                                    StatusFatura.paga
+                                                ? AppColors
+                                                      .pastelSuccessContainer
+                                                : (effectiveStatus ==
+                                                          StatusFatura.parcial
+                                                      ? AppColors
+                                                            .pastelWarningContainer
+                                                      : AppColors
+                                                            .pastelInfoContainer),
+                                            borderRadius: AppRadius.roundedSm,
+                                          ),
+                                          child: Text(
+                                            effectiveStatus.label,
+                                            style: textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color:
+                                                      effectiveStatus ==
+                                                          StatusFatura.paga
+                                                      ? AppColors
+                                                            .onPastelSuccessContainer
+                                                      : (effectiveStatus ==
+                                                                StatusFatura
+                                                                    .parcial
+                                                            ? AppColors
+                                                                  .onPastelWarningContainer
+                                                            : AppColors
+                                                                  .onPastelInfoContainer),
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                f.valorTotal.toCurrency(),
+                                style: textTheme.labelLarge,
+                              ),
+                            ],
+                          ),
+                          if (showPastToggle) ...[
+                            const SizedBox(height: AppSpacing.xs),
+                            Material(
+                              type: MaterialType.transparency,
+                              borderRadius: AppRadius.roundedMd,
+                              clipBehavior: Clip.antiAlias,
+                              child: CheckboxListTile(
+                                key: Key(
+                                  'migrar_fatura_paga_${f.competenciaKey}',
+                                ),
+                                contentPadding: EdgeInsets.zero,
+                                dense: true,
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                title: const Text('Migrar fatura como paga'),
+                                subtitle: const Text(
+                                  'Dá baixa histórica sem alterar o saldo das contas.',
+                                ),
+                                value: marcadaPaga,
+                                onChanged: (val) {
+                                  setState(() {
+                                    if (val ?? false) {
+                                      _faturasPassadasPagas.add(
+                                        f.competenciaKey,
+                                      );
+                                    } else {
+                                      _faturasPassadasPagas.remove(
+                                        f.competenciaKey,
+                                      );
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    );
+                  }),
+              ],
+            );
+          },
+        ),
         const SizedBox(height: AppSpacing.md),
         Container(
           decoration: AppDecorations.card(

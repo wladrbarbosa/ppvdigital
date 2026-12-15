@@ -94,7 +94,32 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
           f.ano == _selectedMonth.year &&
           f.mes == _selectedMonth.month,
     );
-    return matches.isNotEmpty ? matches.first : null;
+    if (matches.isNotEmpty) return matches.first;
+
+    // Fallback: em cenários pós-migração ou antes de o relacionamento cartaoId
+    // propagar no cache, resolve a fatura referenciada pelas compras/pagamentos.
+    for (final t in _controller.transacoesList) {
+      if (t.cartaoCredito?.id != cartaoId) continue;
+      final txFat = t.fatura;
+      if (txFat == null || txFat.id.isEmpty) continue;
+      final bool matchesMonth =
+          (txFat.ano == _selectedMonth.year &&
+              txFat.mes == _selectedMonth.month) ||
+          (t.dataCompetencia.year == _selectedMonth.year &&
+              t.dataCompetencia.month == _selectedMonth.month);
+      if (!matchesMonth) continue;
+      final listMatch = _controller.faturasList.where((f) => f.id == txFat.id);
+      if (listMatch.isNotEmpty) {
+        final found = listMatch.first;
+        return found.cartaoId.isNotEmpty
+            ? found
+            : found.copyWith(cartaoId: cartaoId);
+      }
+      return txFat.cartaoId.isNotEmpty
+          ? txFat
+          : txFat.copyWith(cartaoId: cartaoId);
+    }
+    return null;
   }
 
   FaturaModel _resolveDisplayFatura(
@@ -129,7 +154,14 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
       }
       if (t.cartaoCredito?.id != cartao.id) return false;
       if (t.fatura != null && t.fatura!.id.isNotEmpty) {
-        return t.fatura!.id == displayFatura.id;
+        if (t.fatura!.id == displayFatura.id) return true;
+        if (displayFatura.id.startsWith('virtual_')) {
+          return (t.fatura!.ano == _selectedMonth.year &&
+                  t.fatura!.mes == _selectedMonth.month) ||
+              (t.dataCompetencia.year == _selectedMonth.year &&
+                  t.dataCompetencia.month == _selectedMonth.month);
+        }
+        return false;
       }
       return t.dataCompetencia.year == _selectedMonth.year &&
           t.dataCompetencia.month == _selectedMonth.month;
@@ -396,12 +428,24 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
       builder: (context) {
         final liveCartao = _resolveLiveCartao();
         final persistedFatura = _findPersistedFatura(liveCartao.id);
-        final displayFatura = _resolveDisplayFatura(liveCartao, persistedFatura);
+        final rawDisplayFatura = _resolveDisplayFatura(
+          liveCartao,
+          persistedFatura,
+        );
         final allMonthTxs = _filterFaturaTransactions(
           cartao: liveCartao,
-          displayFatura: displayFatura,
+          displayFatura: rawDisplayFatura,
           persistedFatura: persistedFatura,
         );
+        final displayFatura =
+            (allMonthTxs.isNotEmpty &&
+                rawDisplayFatura.valorTotal == 0 &&
+                rawDisplayFatura.valorPago == 0)
+            ? CartaoFaturaService.recalcularFatura(
+                fatura: rawDisplayFatura,
+                transacoes: allMonthTxs,
+              )
+            : rawDisplayFatura;
         final compras = allMonthTxs.where((t) => !t.isPagamentoFatura).toList();
         final pagamentos = allMonthTxs
             .where((t) => t.isPagamentoFatura)

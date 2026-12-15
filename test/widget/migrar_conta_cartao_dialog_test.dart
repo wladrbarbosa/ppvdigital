@@ -39,6 +39,7 @@ class _FakeMigracaoController implements FinancasController {
   List<TransacaoModel>? migratedTransacoes;
   CartaoCreditoModel? migratedCartaoConfig;
   bool? migratedExcluirContaAntiga;
+  Set<String>? migratedFaturasPassadasComoPagas;
 
   @override
   List<ContaModel> get contasList => _contas;
@@ -52,11 +53,13 @@ class _FakeMigracaoController implements FinancasController {
     required List<TransacaoModel> todasTransacoesDaConta,
     required CartaoCreditoModel cartaoConfigurado,
     bool excluirContaAntiga = true,
+    Set<String> faturasPassadasComoPagas = const {},
   }) async {
     migratedContaOrigem = contaOrigem;
     migratedTransacoes = todasTransacoesDaConta;
     migratedCartaoConfig = cartaoConfigurado;
     migratedExcluirContaAntiga = excluirContaAntiga;
+    migratedFaturasPassadasComoPagas = Set<String>.from(faturasPassadasComoPagas);
     return resultadoRetorno;
   }
 
@@ -365,6 +368,107 @@ void main() {
       );
       expect(find.text('Falha simulada no servidor'), findsOneWidget);
       expect(find.text('Voltar'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Etapa de prévia pergunta por fatura passada se deseja migrar como paga e repassa seleção',
+    (tester) async {
+      final txsPassadasEFutura = [
+        TransacaoModel(
+          id: 'tx_past_1',
+          descricao: 'Mercado Outubro 2024',
+          valor: 300.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2024, 10, 15),
+          conta: contaLegada,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx_past_2',
+          descricao: 'Mercado Novembro 2024',
+          valor: 150.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2024, 11, 15),
+          conta: contaLegada,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx_fut_1',
+          descricao: 'Reserva Futura 2029',
+          valor: 500.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2029, 12, 15),
+          conta: contaLegada,
+          consolidada: false,
+          divisoes: const [],
+        ),
+      ];
+
+      final controller = _FakeMigracaoController(
+        contas: [contaLegada, contaCorrente],
+        transacoes: txsPassadasEFutura,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: MigrarContaCartaoDialog(
+                contaOrigem: contaLegada,
+                controller: controller,
+                transacoesDaConta: txsPassadasEFutura,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('migrar_avancar_previa_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('migrar_fatura_paga_2024-10')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('migrar_fatura_paga_2024-11')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('migrar_fatura_paga_2029-12')),
+        findsNothing,
+      );
+
+      // Marca individualmente 2024-10
+      await tester.ensureVisible(
+        find.byKey(const Key('migrar_fatura_paga_2024-10')),
+      );
+      await tester.tap(find.byKey(const Key('migrar_fatura_paga_2024-10')));
+      await tester.pumpAndSettle();
+
+      // Badge da fatura marcada deve refletir 'Paga'
+      expect(find.text('Paga'), findsOneWidget);
+
+      // Botão para marcar todas as faturas passadas de uma vez
+      await tester.ensureVisible(
+        find.byKey(const Key('migrar_marcar_todas_passadas_button')),
+      );
+      await tester.tap(
+        find.byKey(const Key('migrar_marcar_todas_passadas_button')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('migrar_executar_button')));
+      await tester.pumpAndSettle();
+
+      expect(
+        controller.migratedFaturasPassadasComoPagas,
+        equals({'2024-10', '2024-11'}),
+      );
     },
   );
 }

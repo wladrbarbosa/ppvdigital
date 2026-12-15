@@ -667,9 +667,13 @@ class DriftFinancasRepository implements FinancasRepository {
   Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
     final created = await remoteRepository.createFatura(fatura: fatura);
     if (created != null) {
-      await _upsertFatura(created);
+      final resolved = created.cartaoId.isNotEmpty
+          ? created
+          : created.copyWith(cartaoId: fatura.cartaoId);
+      await _upsertFatura(resolved);
+      return resolved;
     }
-    return created;
+    return null;
   }
 
   @override

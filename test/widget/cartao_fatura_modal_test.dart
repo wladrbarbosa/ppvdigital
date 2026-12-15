@@ -354,4 +354,75 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'Exibe lançamentos e total recalculado quando fatura persistida possui cartaoId vazio',
+    (tester) async {
+      final fatSemCartaoId = FaturaModel(
+        id: 'fat-dez',
+        userId: 'user-1',
+        cartaoId: '',
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+      );
+      final txSemTotalPersistido = TransacaoModel(
+        id: 'tx-sem-total',
+        descricao: 'Padaria Pós Migração',
+        valor: 185.50,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 10),
+        dataCompra: DateTime(2026, 12),
+        cartaoCredito: cartao,
+        fatura: fatSemCartaoId,
+        consolidada: false,
+        divisoes: const [],
+      );
+
+      final controller = _FakeFaturaModalController(
+        cartoes: [cartao],
+        faturas: [fatSemCartaoId],
+        transacoes: [txSemTotalPersistido],
+        contas: [contaNu],
+      );
+
+      await tester.pumpWidget(buildModalApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Padaria Pós Migração'), findsOneWidget);
+      expect(find.textContaining('185,50'), findsWidgets);
+    },
+  );
+
+  testWidgets(
+    'Exibe lançamentos e total recalculado quando faturasList está desatualizada sem a fatura',
+    (tester) async {
+      final txOrfaFatura = TransacaoModel(
+        id: 'tx-orfa-fat',
+        descricao: 'Farmácia Sem Fatura na Lista',
+        valor: 99.90,
+        tipo: 'despesa',
+        dataCompetencia: DateTime(2026, 12, 10),
+        dataCompra: DateTime(2026, 12, 2),
+        cartaoCredito: cartao,
+        fatura: fatDez,
+        consolidada: false,
+        divisoes: const [],
+      );
+
+      final controller = _FakeFaturaModalController(
+        cartoes: [cartao],
+        faturas: const [],
+        transacoes: [txOrfaFatura],
+        contas: [contaNu],
+      );
+
+      await tester.pumpWidget(buildModalApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Farmácia Sem Fatura na Lista'), findsOneWidget);
+      expect(find.textContaining('99,90'), findsWidgets);
+    },
+  );
 }

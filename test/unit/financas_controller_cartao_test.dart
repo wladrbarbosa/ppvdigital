@@ -28,6 +28,7 @@ class _InMemoryFinancasRepo implements FinancasRepository {
   final List<Map<String, dynamic>> executedBatches = [];
   final List<List<Map<String, dynamic>>> batchCalls = [];
   final List<String> lastRequestedCartaoIds = [];
+  bool simulateEmptyCartaoIdOnCreateFatura = false;
 
   final _cartoesCtrl = StreamController<List<CartaoCreditoModel>>.broadcast();
   final _faturasCtrl = StreamController<List<FaturaModel>>.broadcast();
@@ -153,6 +154,7 @@ class _InMemoryFinancasRepo implements FinancasRepository {
   Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
     final created = fatura.copyWith(
       id: fatura.id.isNotEmpty ? fatura.id : 'fat_${faturas.length + 1}',
+      cartaoId: simulateEmptyCartaoIdOnCreateFatura ? '' : fatura.cartaoId,
     );
     faturas.add(created);
     return created;
@@ -878,5 +880,126 @@ void main() {
       expect(repo.cartoes.where((c) => c.id == 'card_migrado').length, 1);
       expect(repo.faturas.length, 1);
     });
+
+    test(
+      'migrarContaParaCartao preserva cartaoId mesmo se createFatura retornar cartaoId vazio',
+      () async {
+        repo.simulateEmptyCartaoIdOnCreateFatura = true;
+        final contaLegada = ContaModel(
+          id: 'conta_legada_empty_id',
+          name: 'Cartão Legado',
+          userId: 'u1',
+          saldoAtual: -300.0,
+        );
+        repo.contas.add(contaLegada);
+        repo.transacoes.add(
+          TransacaoModel(
+            id: 'tx_leg_empty_1',
+            descricao: 'Farmácia',
+            valor: 300.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 11, 10),
+            conta: contaLegada,
+            consolidada: true,
+            divisoes: const [],
+          ),
+        );
+
+        final config = CartaoCreditoModel(
+          id: 'card_healed',
+          userId: 'u1',
+          nome: 'Cartão Healed',
+        );
+
+        final result = await controller.migrarContaParaCartao(
+          contaOrigem: contaLegada,
+          todasTransacoesDaConta: List.from(repo.transacoes),
+          cartaoConfigurado: config,
+        );
+
+        expect(result.sucesso, isTrue);
+        expect(repo.faturas.length, 1);
+        expect(repo.faturas.first.cartaoId, 'card_healed');
+        expect(repo.faturas.first.valorTotal, closeTo(300.0, 0.001));
+        expect(
+          controller.faturasList.any(
+            (f) => f.cartaoId == 'card_healed' && f.valorTotal == 300.0,
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'migrarContaParaCartao marca faturasPassadasComoPagas como paga sem alterar saldo de conta bancária',
+      () async {
+        final contaBancariaInicial = repo.contas.first;
+        final saldoInicialBanco = contaBancariaInicial.saldoAtual;
+        final contaLegada = ContaModel(
+          id: 'conta_legada_passada',
+          name: 'Cartão Antigo',
+          userId: 'u1',
+          saldoAtual: -650.0,
+        );
+        repo.contas.add(contaLegada);
+        repo.transacoes.addAll([
+          TransacaoModel(
+            id: 'tx_past_oct',
+            descricao: 'Compra Outubro',
+            valor: 400.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2024, 10, 10),
+            conta: contaLegada,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'tx_past_nov',
+            descricao: 'Compra Novembro',
+            valor: 250.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2024, 11, 10),
+            conta: contaLegada,
+            consolidada: true,
+            divisoes: const [],
+          ),
+        ]);
+
+        final config = CartaoCreditoModel(
+          id: 'card_passado',
+          userId: 'u1',
+          nome: 'Cartão Histórico',
+          contaPagamentoId: contaBancariaInicial.id,
+        );
+
+        final result = await controller.migrarContaParaCartao(
+          contaOrigem: contaLegada,
+          todasTransacoesDaConta: List.from(repo.transacoes),
+          cartaoConfigurado: config,
+          faturasPassadasComoPagas: {'2024-10'},
+        );
+
+        expect(result.sucesso, isTrue);
+
+        final fatOut = repo.faturas.firstWhere(
+          (f) => f.cartaoId == 'card_passado' && f.competenciaKey == '2024-10',
+        );
+        final fatNov = repo.faturas.firstWhere(
+          (f) => f.cartaoId == 'card_passado' && f.competenciaKey == '2024-11',
+        );
+
+        expect(fatOut.status, StatusFatura.paga.value);
+        expect(fatOut.valorTotal, closeTo(400.0, 0.001));
+        expect(fatOut.valorPago, closeTo(400.0, 0.001));
+        expect(fatNov.status, StatusFatura.fechada.value);
+        expect(fatNov.valorPago, closeTo(0.0, 0.001));
+
+        // Saldo da conta bancária não deve ser debitado pela baixa histórica
+        final bancoDepois = repo.contas.firstWhere(
+          (c) => c.id == contaBancariaInicial.id,
+        );
+        expect(bancoDepois.saldoAtual, closeTo(saldoInicialBanco, 0.001));
+      },
+    );
   });
 }

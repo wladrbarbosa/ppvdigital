@@ -728,6 +728,19 @@ class FinancasController {
         if (locMatch.isNotEmpty) fatura = locMatch.first;
       }
       if (fatura == null) continue;
+      if (fatura.cartaoId.isEmpty) {
+        final txCardMatch = allTxs.where(
+          (t) =>
+              t.fatura?.id == fid &&
+              t.cartaoCredito != null &&
+              t.cartaoCredito!.id.isNotEmpty,
+        );
+        if (txCardMatch.isNotEmpty) {
+          fatura = fatura.copyWith(
+            cartaoId: txCardMatch.first.cartaoCredito!.id,
+          );
+        }
+      }
 
       final updated = CartaoFaturaService.recalcularFatura(
         fatura: fatura,
@@ -873,6 +886,7 @@ class FinancasController {
     required List<TransacaoModel> todasTransacoesDaConta,
     required CartaoCreditoModel cartaoConfigurado,
     bool excluirContaAntiga = true,
+    Set<String> faturasPassadasComoPagas = const {},
   }) async {
     try {
       final String user = cartaoConfigurado.userId.isNotEmpty
@@ -919,11 +933,30 @@ class FinancasController {
       int transacoesMigradas = 0;
       final List<Map<String, dynamic>> ops = [];
       final Set<String> faturaIdsToRecalculate = {};
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
 
       for (final fPreview in plano.faturas) {
+        final vencDateOnly = DateTime(
+          fPreview.dataVencimento.year,
+          fPreview.dataVencimento.month,
+          fPreview.dataVencimento.day,
+        );
+        final bool isPastDue = vencDateOnly.isBefore(today);
+        final bool marcarPassadaComoPaga =
+            isPastDue &&
+            faturasPassadasComoPagas.contains(fPreview.competenciaKey);
+
         FaturaModel? fatura = faturasByKey[fPreview.competenciaKey];
         if (fatura == null) {
-          fatura = await repository.createFatura(
+          final double initialValorPago = marcarPassadaComoPaga
+              ? fPreview.valorTotal
+              : fPreview.valorPago;
+          final String initialStatus =
+              (marcarPassadaComoPaga && fPreview.valorTotal > 0)
+              ? StatusFatura.paga.value
+              : fPreview.status;
+          final created = await repository.createFatura(
             fatura: FaturaModel(
               id: ID.unique(),
               userId: user,
@@ -932,18 +965,32 @@ class FinancasController {
               mes: fPreview.mes,
               dataFechamento: fPreview.dataFechamento,
               dataVencimento: fPreview.dataVencimento,
-              status: fPreview.status,
+              status: initialStatus,
               valorTotal: fPreview.valorTotal,
-              valorPago: fPreview.valorPago,
+              valorPago: initialValorPago,
             ),
           );
-          if (fatura != null) {
+          if (created != null) {
+            fatura = created.cartaoId.isNotEmpty
+                ? created
+                : created.copyWith(cartaoId: savedCard.id);
             faturasCriadas++;
             faturasByKey[fPreview.competenciaKey] = fatura;
           }
+        } else if (fatura.cartaoId.isEmpty) {
+          fatura = fatura.copyWith(cartaoId: savedCard.id);
         }
         if (fatura == null) continue;
-        faturaIdsToRecalculate.add(fatura.id);
+        final resolvedFatura = fatura;
+        mobx.runInAction(() {
+          final idx = _faturasList.indexWhere((f) => f.id == resolvedFatura.id);
+          if (idx != -1) {
+            _faturasList[idx] = resolvedFatura;
+          } else {
+            _faturasList.add(resolvedFatura);
+          }
+        });
+        faturaIdsToRecalculate.add(resolvedFatura.id);
 
         for (final compra in fPreview.compras) {
           ops.add({
@@ -955,10 +1002,11 @@ class FinancasController {
               'conta': null,
               'contaDestino': null,
               'cartaoCredito': savedCard.id,
-              'fatura': fatura.id,
+              'fatura': resolvedFatura.id,
               'dataCompra': (compra.dataCompra ?? compra.dataCompetencia)
                   .toIso8601String(),
-              'dataCompetencia': fatura.dataVencimento.toIso8601String(),
+              'dataCompetencia': resolvedFatura.dataVencimento
+                  .toIso8601String(),
               'consolidada': false,
             },
           });
@@ -975,11 +1023,40 @@ class FinancasController {
               'tipo': TipoTransacao.pagamentoFatura.value,
               'contaDestino': null,
               'cartaoCredito': savedCard.id,
-              'fatura': fatura.id,
+              'fatura': resolvedFatura.id,
               'dataCompetencia': pag.dataCompetencia.toIso8601String(),
             },
           });
           transacoesMigradas++;
+        }
+
+        if (marcarPassadaComoPaga) {
+          final double restante = fPreview.valorTotal - fPreview.valorPago;
+          if (restante > 0.009) {
+            final Map<String, dynamic> pagData = {
+              'descricao':
+                  'Pagamento Fatura ${savedCard.nome} (${resolvedFatura.mes.toString().padLeft(2, '0')}/${resolvedFatura.ano})',
+              'valor': restante,
+              'tipo': TipoTransacao.pagamentoFatura.value,
+              'dataCompetencia': resolvedFatura.dataVencimento
+                  .toIso8601String(),
+              'cartaoCredito': savedCard.id,
+              'fatura': resolvedFatura.id,
+              'consolidada': true,
+            };
+            if (savedCard.contaPagamentoId != null &&
+                savedCard.contaPagamentoId!.isNotEmpty) {
+              pagData['conta'] = savedCard.contaPagamentoId;
+            }
+            // Registra baixa histórica sem alterar o saldo atual de contas bancárias.
+            ops.add({
+              'action': 'create',
+              'databaseId': Core.databaseId,
+              'tableId': Core.tableTransacoes,
+              'rowId': ID.unique(),
+              'data': pagData,
+            });
+          }
         }
       }
 

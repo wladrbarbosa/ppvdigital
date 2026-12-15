@@ -2227,6 +2227,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
             return a.nome.toLowerCase().compareTo(b.nome.toLowerCase());
           });
         final faturas = Core.financasController.faturasList.toList();
+        final allTransacoes = Core.financasController.transacoesList.toList();
 
         if (cartoes.isEmpty) {
           if (snapshot.connectionState == ConnectionState.waiting) {
@@ -2291,9 +2292,55 @@ class _FinancasLayoutState extends State<FinancasLayout>
                   f.ano == _appliedMonth.year &&
                   f.mes == _appliedMonth.month,
             );
-            final FaturaModel? faturaAtual = matchingFaturas.isNotEmpty
+            final cardMonthTxs = allTransacoes.where(
+              (t) =>
+                  t.cartaoCredito?.id == card.id &&
+                  ((t.dataCompetencia.year == _appliedMonth.year &&
+                          t.dataCompetencia.month == _appliedMonth.month) ||
+                      (t.fatura?.ano == _appliedMonth.year &&
+                          t.fatura?.mes == _appliedMonth.month)),
+            ).toList();
+
+            FaturaModel? faturaAtual = matchingFaturas.isNotEmpty
                 ? matchingFaturas.first
                 : null;
+            if (faturaAtual == null && cardMonthTxs.isNotEmpty) {
+              for (final t in cardMonthTxs) {
+                final txFat = t.fatura;
+                if (txFat != null && txFat.id.isNotEmpty) {
+                  final byId = faturas.where((f) => f.id == txFat.id);
+                  faturaAtual = byId.isNotEmpty
+                      ? byId.first.copyWith(cartaoId: card.id)
+                      : txFat.copyWith(cartaoId: card.id);
+                  break;
+                }
+              }
+            }
+            if (cardMonthTxs.isNotEmpty &&
+                (faturaAtual == null ||
+                    (faturaAtual.valorTotal == 0 &&
+                        faturaAtual.valorPago == 0))) {
+              final ciclo = CartaoFaturaService.calcularDatasCiclo(
+                cartao: card,
+                ano: _appliedMonth.year,
+                mes: _appliedMonth.month,
+              );
+              final base =
+                  faturaAtual ??
+                  FaturaModel(
+                    id: 'virtual_${card.id}_${_appliedMonth.year}_${_appliedMonth.month}',
+                    userId: card.userId,
+                    cartaoId: card.id,
+                    ano: _appliedMonth.year,
+                    mes: _appliedMonth.month,
+                    dataFechamento: ciclo.dataFechamento,
+                    dataVencimento: ciclo.dataVencimento,
+                  );
+              faturaAtual = CartaoFaturaService.recalcularFatura(
+                fatura: base,
+                transacoes: cardMonthTxs,
+              );
+            }
             final double faturaTotal = faturaAtual?.valorTotal ?? 0.0;
             final double faturaPago = faturaAtual?.valorPago ?? 0.0;
             final StatusFatura faturaStatus =
@@ -2301,10 +2348,15 @@ class _FinancasLayoutState extends State<FinancasLayout>
             final badgeColors = _cardStatusColors(faturaStatus, isDark);
 
             final double? limite = card.limite;
-            final double usado = CartaoFaturaService.calcularLimiteUtilizado(
-              cartaoId: card.id,
-              faturas: faturas,
-            );
+            final double usadoCalculado =
+                CartaoFaturaService.calcularLimiteUtilizado(
+                  cartaoId: card.id,
+                  faturas: faturas,
+                );
+            final double usado =
+                (usadoCalculado == 0 && (faturaAtual?.valorRestante ?? 0) > 0)
+                ? faturaAtual!.valorRestante
+                : usadoCalculado;
             final double limitProgress = (limite != null && limite > 0)
                 ? (usado / limite).clamp(0.0, 1.0)
                 : 0.0;
