@@ -5,10 +5,10 @@ bash grab.sh  # fetch runtime deps
 ![Flutter](https://img.shields.io/badge/Flutter-FVM%203.44.7-blue?logo=flutter)
 ![Dart](https://img.shields.io/badge/Dart-3.12%2B-0175C2?logo=dart)
 ![MobX](https://img.shields.io/badge/State-MobX-orange)
-![Drift](https://img.shields.io/badge/Database-Drift%20SQLite%20(v6)-lightgrey)
+![Drift](https://img.shields.io/badge/Database-Drift%20SQLite%20(v7)-lightgrey)
 ![Appwrite](https://img.shields.io/badge/Backend-Appwrite-FD366E?logo=appwrite)
 ![Design System](https://img.shields.io/badge/Design%20System-Pastel%20%26%20Leveza-7CB9A8)
-![Tests](https://img.shields.io/badge/Tests-371%2F371%20Passed-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-465%2F465%20Passed-brightgreen)
 
 O **PPVDigital** é uma plataforma completa desenvolvida em Flutter (Web/Mobile) para planejamento pessoal, acompanhamento de hábitos, gestão de tarefas e controle financeiro pessoal e compartilhado. O projeto traz para o formato digital o conceito do **Projeto Pessoal de Vida (PPV)**, com foco em capacitação, acompanhamento de métricas e funcionamento offline transparente.
 
@@ -25,11 +25,11 @@ A aplicação adota uma arquitetura reativa, offline-first e modularizada por co
 - **Framework**: [Flutter](https://flutter.dev) (gerenciado via **FVM** - Flutter Version Manager) com bibliotecas modulares de UI ([material_ui](https://pub.dev/packages/material_ui)).
 - **Design System Pastel & Leveza**: Arquitetura centralizada de tokens de design (`lib/design_system/`) com paleta pastel serena (Menta, Lavanda, Pêssego), tipografia geométrica humanista ([Plus Jakarta Sans](https://fonts.google.com/specimen/Plus+Jakarta+Sans)), cartela de 24 cores suaves personalizáveis (`AppColors.customizablePastelColors`), catálogo completo de **8.825 ícones Material** (`AppIcons` e `AppIconPickerDialog` com busca em PT-BR e filtro por estilo para categorias financeiras e de tarefas/hábitos), curvaturas acolhedoras (`AppRadius`) e sombras difusas (`AppShadows`), com governança documentada em [docs/design_system.md](docs/design_system.md). Conta com **Menu de Configurações de Temas** na tela inicial pós-login (`HomePage`) com alternância em tempo real entre **10 paletas pastéis oficiais** (`AppThemePalette`: Menta, Lavanda, Pêssego, Céu Sereno, Sálvia, Rosa Blush, Turquesa, Ametista, Baunilha, Areia) e **3 modos** (Claro, Escuro e Sistema), orquestrado por `ThemeController` (MobX manual) e persistido localmente no Drift SQLite (`AppSettings`), preservado no logout (`clearAllUserData()`).
 - **Gerenciamento de Estado**: [MobX](https://pub.dev/packages/mobx) e `flutter_mobx` utilizando reatividade com instanciações manuais (`mobx.Observable`), getters com baixa alocação e mutações seguras via `mobx.runInAction()`.
-- **Banco de Dados Local & Cache Offline**: [Drift](https://drift.simonbinder.eu/) (SQLite reativo **Schema v6** com índices compostos em colunas críticas como `remoteId`, `usuarioId`, `dataCompetencia`, `agendamento`), permitindo consultas ultrarrápidas sem dependência imediata de rede e isolamento atômico de dados por usuário (`clearAllUserData()`).
+- **Banco de Dados Local & Cache Offline**: [Drift](https://drift.simonbinder.eu/) (SQLite reativo **Schema v7** com tabelas `CartoesCredito` e `Faturas`, colunas de cartão/fatura/`dataCompra` em `Transacaos` e índices compostos em colunas críticas como `remoteId`, `usuarioId`, `dataCompetencia`, `cartaoCreditoId`, `faturaId`, `agendamento`), permitindo consultas ultrarrápidas sem dependência imediata de rede e isolamento atômico de dados por usuário (`clearAllUserData()`).
 - **Backend & Backend-as-a-Service (BaaS)**: [Appwrite SDK](https://appwrite.io), gerenciando autenticação, sessões, persistência remota e **Appwrite Realtime (WebSockets)** escopado por usuário para sincronização instantânea inter-dispositivos.
 - **Serverless Functions**: Função Go 1.26 (`functions/process_recurrent_transactions`) para processamento automatizado de transações recorrentes indeterminadas. Implementa **esteira móvel de 24 ocorrências futuras** com **autocura de lacunas** para qualquer periodicidade (`dia`, `semana`, `quinzenal`, `mês`, `ano`), e **filtro de alta performance em memória ($O(1)$)** via checkpoint na coluna `fimRecorrencia` para dispensar consultas adicionais ao banco em execuções rotineiras.
 - **Arquitetura Híbrida de Sincronização**: Combinação de mutações REST API, canal Realtime Pub/Sub WebSocket para atualizações ativas, e **Delta Sync com Projeção Leve de IDs** (`Query.select(['$id'])`) para reconciliação de exclusões sem consumo desnecessário de tráfego de rede ao retomar o foco (`AppLifecycleState.resumed`).
-- **Domínio e Tipagem Forte**: Enums tipados do Dart 3 (`TipoTransacao`, `TipoItem`, `TipoHabito`, `TipoRecorrencia`) e desacoplamento de regras puras com `RecorrenciaService` via *switch expressions*.
+- **Domínio e Tipagem Forte**: Enums tipados do Dart 3 (`TipoTransacao` incluindo `pagamentoFatura`, `ModoFechamentoCartao`, `StatusFatura`, `TipoItem`, `TipoHabito`, `TipoRecorrencia`) e desacoplamento de regras puras com `RecorrenciaService` e `CartaoFaturaService` via *switch expressions*.
 - **Roteamento Baseado em Arquivos**: [Routefly](https://github.com/wladrbarbosa/routefly) para navegação declarativa baseada na estrutura do sistema de arquivos com `PathUrlStrategy`, resolução WASM-safe de URL via `RoutePersistenceHelper` (`Uri.base` / `defaultRouteName`), guarda de autenticação com `pendingRedirectRoute` pós-login e caminhos raiz-relativos para assets web (`/sqlite3.wasm`, `/drift_worker.js`, `/version.json`).
 - **Visualização de Dados**: `fl_chart`, `timeline_tile`, `flutter_animation_progress_bar` e `syncfusion_flutter_calendar`.
 
@@ -42,9 +42,19 @@ A aplicação adota uma arquitetura reativa, offline-first e modularizada por co
 O módulo financeiro permite controlar contas, categorias, lançamentos individuais, transferências e despesas compartilhadas.
 
 #### Tipos de Transação
-- **Receita**: Incremente no saldo das contas afetadas.
-- **Despesa**: Débito no saldo das contas afetadas.
+- **Receita**: Incremente no saldo das contas afetadas (ou estorno/crédito quando vinculada a cartão de crédito).
+- **Despesa**: Débito no saldo das contas afetadas (ou compra lançada em fatura de cartão de crédito).
 - **Transferência**: Débito na conta de origem e crédito na conta de destino, com impacto neutro no patrimônio total.
+- **Pagamento de Fatura (`pagamento_fatura`)**: Saída na conta bancária pagadora abatendo `valorPago` da fatura vinculada (total ou parcial), sem duplicar o total de despesas no fluxo mensal global.
+
+#### Cartões de Crédito, Faturas e Pagamento Parcial (`CartaoCreditoModel`, `FaturaModel` & `CartaoFaturaService`)
+- **Entidades Explícitas (`cartoes_credito` e `faturas`)**: Cartões configuram regra de fechamento (`dias_antes` ou `dia_fixo`, suportando fechamentos que cruzam virada de mês e anos bissextos via `CartaoFaturaService.calcularDatasCiclo`), dia de vencimento, limite opcional, conta de pagamento padrão e cor pastel (`AppColors.customizablePastelColors`). As faturas mensais (`FaturaModel`) são criadas de forma *lazy* (`obterOuCriarFatura`) ao receber compras, pagamentos ou ajustes pontuais de data.
+- **Regras de Compras e Datas**: Compras no cartão nascem com `consolidada: false`, sem opção de consolidação individual (a quitação se dá pelo pagamento da fatura); editar a data de uma compra no cartão altera `dataCompra`, enquanto `dataCompetencia` acompanha o vencimento da fatura (propagado automaticamente em lote quando as datas da fatura são ajustadas em `atualizarDatasFatura`). Parcelamentos alocam automaticamente as parcelas às faturas subsequentes.
+- **Pagamento Total, Parcial e Dashboard**: Suporte a múltiplos pagamentos parciais por fatura (`registrarPagamentoFatura` / `excluirPagamentoFatura`) recalculando `valorPago`, `valorRestante` e status (`aberta`, `fechada`, `parcial`, `paga`). No `FinancasDashboardLogic`, compras no cartão alimentam o termômetro conforme o status da fatura (`paga` efetivada, `aberta`/`fechada` prevista, `parcial` proporcional a `valorPago / valorTotal`), e `pagamento_fatura` tem impacto neutro sem filtro de conta bancária para evitar dupla contagem.
+- **Aba Cartões, Fatura Colapsada e Migração Assistida**:
+  - Aba dedicada **Cartões** no `FinancasLayout` (layout mobile-safe com `TabBar` scrollável em larguras `< 600px`), exibindo fatura atual, barra de limite utilizado e modal de detalhes (`CartaoFaturaModal`) com seletor `< Mês/Ano >`.
+  - Na aba **Transações**, compras de cartão no dia de vencimento são agrupadas por padrão no `FaturaColapsadaTile` (expansíveis ao toque ou automaticamente durante buscas), e ações em lote respeitam compras de cartão (`Trocar Data da Compra`, ocultando consolidar/desconsolidar).
+  - Assistente em 3 etapas **Converter em Cartão de Crédito** (`MigrarContaCartaoDialog`) acessível na edição de contas legadas (*Configuração → Prévia Dry-Run → Execução idempotente*), agrupando histórico em faturas e detectando transferências de pagamento sem perda de categorias ou divisões.
 
 #### Isolamento Estrito de Transações por Contas do Usuário
 - Consultas locais (`getTransacoes`, `watchTransacoes`) no Drift SQLite filtram estritamente por contas pertencentes ao usuário autenticado (`t.contaId.isIn(userContaIds) | t.contaDestinoId.isIn(userContaIds)`), impedindo vazamento de dados locais entre contas não autorizadas.
@@ -185,13 +195,13 @@ Permite ao usuário salvaguardar e recuperar integralmente seu ecossistema pesso
   - **Política de Retenção Móvel de 30 Dias**: Rotação automática de backups no Google Drive mantendo snapshots das últimas 30 datas e excluindo versões mais antigas para preservar espaço de armazenamento.
   - **Experiência Transparente para o Usuário Final**: Conexão simples e direta com um clique via OAuth2 nativo, sem exigir que o usuário final acesse o Google Cloud Console ou configure chaves técnicas. O Client ID pode ser fornecido no build via `--dart-define=GOOGLE_CLIENT_ID=...` ou herdado da configuração do ambiente. No Flutter Web, utiliza `authorizationClient.authorizeScopes` para integração moderna com `google_sign_in: 7.2.0`.
 - **Cobertura Temporal Irrestrita (Finanças & Hábitos)**:
-  - Extração paginada de todas as 10 coleções do usuário sem filtros de `dataCompetencia`, garantindo que transações do passado histórico, presente corrente e parcelas/recorrências futuras permaneçam 100% preservadas.
+  - Extração paginada de todas as 12 coleções do usuário (incluindo `cartoesCredito`, `faturas` e transações vinculadas a cartões) sem filtros de `dataCompetencia`, garantindo retrocompatibilidade com backups legados e preservação integral de dados passados, presentes e futuros.
 - **Integridade Referencial em 4 Fases**:
   - Processo de restauração orquestrado em etapas ordenadas para respeitar dependências de chaves estrangeiras:
-    1. **Fase 1**: Contas, Categorias de Finanças e Categorias de Tarefas/Hábitos.
-    2. **Fase 2**: Contatos e Modelos Base de Hábitos/Tarefas.
-    3. **Fase 3**: Transações Financeiras e Históricos de Execução.
-    4. **Fase 4**: Divisões de Transações Financeiras.
+    1. **Fase 1**: Contas, Contatos, Categorias de Finanças e Categorias de Tarefas/Hábitos.
+    2. **Fase 2**: Cartões de Crédito → Faturas → Metas de Hábitos/Tarefas e Regras de Recorrência.
+    3. **Fase 3**: Tarefas/Hábitos e Transações Financeiras.
+    4. **Fase 4**: Divisões de Transações Financeiras e Histórico de Tarefas/Hábitos.
   - Limpeza atômica em ordem inversa de dependências no modo de substituição limpa, seguida de reset do cache local Drift SQLite e recarregamento reativo dos controllers.
 
 ---
@@ -275,6 +285,17 @@ fvm flutter test
 - `test/unit/login/login_route_persistence_test.dart`: Testes unitários do `LoginController` (guardas de rota, captura/consumo de `pendingRedirectRoute`, hidratação cache-first e revalidação de sessão).
 - `test/widget/auth_builder_route_persistence_test.dart`: Teste de widget integrando `RootAppWidget`, `AuthBuilder` e `LoginController` para preservação de rota profunda em refreshes e redirecionamento pós-login.
 - `test/widget_test.dart`: Teste de fumaça de instanciação de widgets.
+- `test/unit/cartao_fatura_models_test.dart`: Testes unitários dos modelos `CartaoCreditoModel`, `FaturaModel`, `TransacaoModel` (campos de cartão/fatura/`dataCompra`) e enums `ModoFechamentoCartao`, `StatusFatura` e `TipoTransacao.pagamentoFatura`.
+- `test/unit/cartao_fatura_service_test.dart`: Testes unitários do serviço puro `CartaoFaturaService` (fechamento dinâmico `dias_antes` e `dia_fixo`, viradas de mês/ano bissexto, alocação automática de compras, recálculo de fatura/status/limite, agrupamento colapsável e planejador *dry-run* de migração).
+- `test/unit/app_database_v7_migration_test.dart`: Testes de migração Drift SQLite v6 → v7 (`CartoesCredito`, `Faturas`, colunas/índices em `Transacaos` e limpeza em `clearAllUserData()`).
+- `test/unit/financas_controller_cartao_test.dart`: Testes unitários dos fluxos de cartão, faturas *lazy*, pagamentos totais/parciais, regras em lote e migração idempotente no `FinancasController`.
+- `test/unit/financas_dashboard_logic_test.dart`: Testes unitários do dashboard financeiro (incluindo termômetro por status da fatura, pagamentos parciais, `pagamento_fatura` e filtro `selectedCartaoIds`).
+- `test/unit/transaction_export_service_test.dart`: Testes unitários da exportação WhatsApp e CSV com metadados de cartão, fatura, `dataCompra` e `pagamento_fatura`.
+- `test/widget/criar_editar_cartao_page_test.dart`: Testes de widget do cadastro/edição de cartão de crédito com prévia em tempo real e cartela pastel.
+- `test/widget/cartao_fatura_modal_test.dart`: Testes de widget do modal de faturas (seletor `< Mês/Ano >`, edição de datas, pagamento parcial e responsividade `360x720` / `1280x800`).
+- `test/app/capacitacao/criar_editar_transacao_page_test.dart`: Testes de widget do formulário de transações (recorrência, participação/divisões e fluxo completo de cartão de crédito/estornos/parcelamento).
+- `test/widget/financas_layout_cartoes_test.dart`: Testes de widget da aba mobile-safe **Cartões**, `FaturaColapsadaTile`, filtro por cartões e ações em lote no `FinancasLayout`.
+- `test/widget/migrar_conta_cartao_dialog_test.dart`: Testes de widget do assistente em 3 etapas de migração de conta legada para cartão de crédito.
 
 ---
 
