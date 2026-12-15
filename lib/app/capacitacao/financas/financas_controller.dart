@@ -834,17 +834,34 @@ class FinancasController {
     required double valor,
     DateTime? dataPagamento,
     bool consolidada = true,
+    bool abaterSaldoConta = true,
+    String? cartaoId,
     String? descricao,
   }) async {
     if (valor <= 0) return false;
     try {
       final String user = await _resolveCurrentUserId();
-      final FaturaModel? fatura = await _findFaturaById(faturaId, user);
+      FaturaModel? fatura = await _findFaturaById(faturaId, user);
       if (fatura == null) return false;
-      final CartaoCreditoModel? cartao = await _findCartaoById(
-        fatura.cartaoId,
-        user,
-      );
+      final String resolvedCartaoId = fatura.cartaoId.isNotEmpty
+          ? fatura.cartaoId
+          : (cartaoId ?? '');
+      if (fatura.cartaoId.isEmpty && resolvedCartaoId.isNotEmpty) {
+        final healedFatura = fatura.copyWith(cartaoId: resolvedCartaoId);
+        fatura = healedFatura;
+        await repository.updateFatura(fatura: healedFatura);
+        mobx.runInAction(() {
+          final idx = _faturasList.indexWhere((f) => f.id == healedFatura.id);
+          if (idx != -1) {
+            _faturasList[idx] = healedFatura;
+          } else {
+            _faturasList.add(healedFatura);
+          }
+        });
+      }
+      final CartaoCreditoModel? cartao = resolvedCartaoId.isNotEmpty
+          ? await _findCartaoById(resolvedCartaoId, user)
+          : null;
 
       final DateTime effectiveDate = dataPagamento ?? DateTime.now();
       final String desc =
@@ -864,14 +881,14 @@ class FinancasController {
             'tipo': TipoTransacao.pagamentoFatura.value,
             'dataCompetencia': effectiveDate.toIso8601String(),
             'conta': contaOrigemId,
-            'cartaoCredito': fatura.cartaoId,
+            if (resolvedCartaoId.isNotEmpty) 'cartaoCredito': resolvedCartaoId,
             'fatura': fatura.id,
             'consolidada': consolidada,
           },
         },
       ];
 
-      if (consolidada) {
+      if (consolidada && abaterSaldoConta) {
         await updateAccountBalance(contaOrigemId, -valor);
       }
       await repository.executeBatchOperations(ops);

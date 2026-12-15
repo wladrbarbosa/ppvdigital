@@ -45,6 +45,8 @@ class _FakeFaturaModalController implements FinancasController {
   String? lastPaidContaId;
   double? lastPaidValor;
   bool? lastPaidConsolidada;
+  bool? lastPaidAbaterSaldoConta;
+  String? lastPaidCartaoId;
   String? updatedDatesFaturaId;
   DateTime? updatedFechamento;
   DateTime? updatedVencimento;
@@ -74,12 +76,16 @@ class _FakeFaturaModalController implements FinancasController {
     required double valor,
     DateTime? dataPagamento,
     bool consolidada = true,
+    bool abaterSaldoConta = true,
+    String? cartaoId,
     String? descricao,
   }) async {
     lastPaidFaturaId = faturaId;
     lastPaidContaId = contaOrigemId;
     lastPaidValor = valor;
     lastPaidConsolidada = consolidada;
+    lastPaidAbaterSaldoConta = abaterSaldoConta;
+    lastPaidCartaoId = cartaoId;
     return true;
   }
 
@@ -480,6 +486,41 @@ void main() {
       );
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.text('Nenhuma compra lançada nesta fatura.'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Desativar Abater do saldo da conta registra pagamento consolidado sem abater saldo e repassa cartaoId',
+    (tester) async {
+      final controller = _FakeFaturaModalController(
+        cartoes: [cartao],
+        faturas: [fatDez],
+        transacoes: [txDezCompra, txDezPagamento],
+        contas: [contaNu],
+      );
+
+      await tester.pumpWidget(buildModalApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('fatura_pagar_button')));
+      await tester.pumpAndSettle();
+
+      final abaterSwitch = find.byKey(
+        const Key('pagamento_fatura_abater_saldo_switch'),
+      );
+      expect(abaterSwitch, findsOneWidget);
+      await tester.tap(abaterSwitch);
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const Key('pagamento_fatura_confirmar_button')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.lastPaidFaturaId, 'fat-dez');
+      expect(controller.lastPaidConsolidada, isTrue);
+      expect(controller.lastPaidAbaterSaldoConta, isFalse);
+      expect(controller.lastPaidCartaoId, cartao.id);
     },
   );
 }

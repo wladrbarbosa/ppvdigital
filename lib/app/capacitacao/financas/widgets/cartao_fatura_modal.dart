@@ -282,6 +282,8 @@ class _CartaoFaturaModalState extends State<CartaoFaturaModal> {
         valor: result.valor,
         dataPagamento: result.dataPagamento,
         consolidada: result.consolidada,
+        abaterSaldoConta: result.abaterSaldoConta,
+        cartaoId: cartao.id,
       );
     }
 
@@ -943,12 +945,14 @@ class _PagamentoFaturaFormResult {
     required this.contaId,
     required this.dataPagamento,
     required this.consolidada,
+    required this.abaterSaldoConta,
   });
 
   final double valor;
   final String contaId;
   final DateTime dataPagamento;
   final bool consolidada;
+  final bool abaterSaldoConta;
 }
 
 class _PagarFaturaDialog extends StatefulWidget {
@@ -973,7 +977,7 @@ class _PagarFaturaDialogState extends State<_PagarFaturaDialog> {
   late final TextEditingController _valorCtrl;
   late String _selectedContaId;
   DateTime _dataPagamento = DateTime.now();
-  bool _consolidada = true;
+  bool _abaterSaldoConta = true;
 
   @override
   void initState() {
@@ -1066,13 +1070,16 @@ class _PagarFaturaDialogState extends State<_PagarFaturaDialog> {
               ),
               const SizedBox(height: AppSpacing.sm),
               SwitchListTile(
+                key: const Key('pagamento_fatura_abater_saldo_switch'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Consolidada na conta'),
-                subtitle: const Text('Abate o saldo da conta imediatamente.'),
-                value: _consolidada,
+                title: const Text('Abater do saldo da conta'),
+                subtitle: const Text(
+                  'Desative para dar baixa em faturas já pagas sem alterar o saldo atual.',
+                ),
+                value: _abaterSaldoConta,
                 onChanged: (val) {
                   setState(() {
-                    _consolidada = val;
+                    _abaterSaldoConta = val;
                   });
                 },
               ),
@@ -1096,7 +1103,8 @@ class _PagarFaturaDialogState extends State<_PagarFaturaDialog> {
                     valor: parsed,
                     contaId: _selectedContaId,
                     dataPagamento: _dataPagamento,
-                    consolidada: _consolidada,
+                    consolidada: true,
+                    abaterSaldoConta: _abaterSaldoConta,
                   ),
                 );
               }

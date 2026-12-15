@@ -1064,5 +1064,70 @@ void main() {
         );
       },
     );
+
+    test(
+      'registrarPagamentoFatura com abaterSaldoConta false quita fatura como paga sem alterar saldo bancário e aplica fallback cartaoId',
+      () async {
+        final saldoInicial = repo.contas.first.saldoAtual;
+        final card = CartaoCreditoModel(
+          id: 'card_pag_no_deduct',
+          userId: 'u1',
+          nome: 'Cartão Sem Débito',
+        );
+        final faturaSemCartaoId = FaturaModel(
+          id: 'fat_sem_cartao',
+          userId: 'u1',
+          cartaoId: '',
+          ano: 2026,
+          mes: 10,
+          dataFechamento: DateTime(2026, 9, 28),
+          dataVencimento: DateTime(2026, 10, 10),
+          status: StatusFatura.fechada.value,
+          valorTotal: 350.0,
+        );
+        repo.cartoes.add(card);
+        repo.faturas.add(faturaSemCartaoId);
+        repo.transacoes.add(
+          TransacaoModel(
+            id: 'tx_c_sem_deduct',
+            descricao: 'Compra Outubro',
+            valor: 350.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 10, 10),
+            dataCompra: DateTime(2026, 9, 20),
+            cartaoCredito: card,
+            fatura: faturaSemCartaoId,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        );
+        await controller.loadDocuments(selectedMonth: DateTime(2026, 10));
+
+        final ok = await controller.registrarPagamentoFatura(
+          faturaId: faturaSemCartaoId.id,
+          contaOrigemId: repo.contas.first.id,
+          valor: 350.0,
+          abaterSaldoConta: false,
+          cartaoId: card.id,
+        );
+
+        expect(ok, isTrue);
+
+        final fatAtualizada = repo.faturas.firstWhere(
+          (f) => f.id == faturaSemCartaoId.id,
+        );
+        expect(fatAtualizada.status, StatusFatura.paga.value);
+        expect(fatAtualizada.valorPago, closeTo(350.0, 0.001));
+        expect(fatAtualizada.cartaoId, card.id);
+
+        final pagTx = repo.transacoes.firstWhere((t) => t.isPagamentoFatura);
+        expect(pagTx.consolidada, isTrue);
+        expect(pagTx.cartaoCredito?.id, card.id);
+
+        // Saldo bancário não deve ser debitado
+        final contaDepois = repo.contas.first;
+        expect(contaDepois.saldoAtual, closeTo(saldoInicial, 0.001));
+      },
+    );
   });
 }
