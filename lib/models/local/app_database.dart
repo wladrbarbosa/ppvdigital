@@ -155,10 +155,46 @@ class CategoriaTransacoes extends Table {
   TextColumn get userId => text()();
 }
 
+@TableIndex(name: 'idx_cartoes_user', columns: {#userId})
+@TableIndex(name: 'idx_cartoes_arquivado', columns: {#arquivado})
+class CartoesCredito extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get remoteId => text().unique()();
+  TextColumn get userId => text()();
+  TextColumn get nome => text()();
+  TextColumn get modoFechamento =>
+      text().withDefault(const Constant('dias_antes'))();
+  IntColumn get diaFechamento => integer().withDefault(const Constant(7))();
+  IntColumn get diaVencimento => integer().withDefault(const Constant(10))();
+  RealColumn get limite => real().nullable()();
+  TextColumn get contaPagamentoId => text().nullable()();
+  TextColumn get corHex => text().nullable()();
+  BoolColumn get arquivado => boolean().withDefault(const Constant(false))();
+}
+
+@TableIndex(name: 'idx_faturas_user', columns: {#userId})
+@TableIndex(name: 'idx_faturas_cartao', columns: {#cartaoId})
+@TableIndex(name: 'idx_faturas_ano_mes', columns: {#ano, #mes})
+class Faturas extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get remoteId => text().unique()();
+  TextColumn get userId => text()();
+  TextColumn get cartaoId => text()();
+  IntColumn get ano => integer()();
+  IntColumn get mes => integer()();
+  DateTimeColumn get dataFechamento => dateTime()();
+  DateTimeColumn get dataVencimento => dateTime()();
+  TextColumn get status => text().withDefault(const Constant('aberta'))();
+  RealColumn get valorTotal => real().withDefault(const Constant(0.0))();
+  RealColumn get valorPago => real().withDefault(const Constant(0.0))();
+}
+
 @TableIndex(name: 'idx_transacao_competencia', columns: {#dataCompetencia})
 @TableIndex(name: 'idx_transacao_conta', columns: {#contaId})
 @TableIndex(name: 'idx_transacao_conta_destino', columns: {#contaDestinoId})
 @TableIndex(name: 'idx_transacao_categoria', columns: {#categoriaId})
+@TableIndex(name: 'idx_transacao_cartao', columns: {#cartaoCreditoId})
+@TableIndex(name: 'idx_transacao_fatura', columns: {#faturaId})
 class Transacaos extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get remoteId => text().unique()();
@@ -166,9 +202,12 @@ class Transacaos extends Table {
   RealColumn get valor => real()();
   TextColumn get tipo => text()();
   DateTimeColumn get dataCompetencia => dateTime()();
+  DateTimeColumn get dataCompra => dateTime().nullable()();
   BoolColumn get consolidada => boolean().withDefault(const Constant(false))();
   TextColumn get contaId => text().nullable()();
   TextColumn get contaDestinoId => text().nullable()();
+  TextColumn get cartaoCreditoId => text().nullable()();
+  TextColumn get faturaId => text().nullable()();
   TextColumn get categoriaId => text().nullable()();
   TextColumn get devedorContatoId => text().nullable()();
   TextColumn get credorContatoId => text().nullable()();
@@ -187,6 +226,8 @@ class Transacaos extends Table {
     Contas,
     Contatos,
     CategoriaTransacoes,
+    CartoesCredito,
+    Faturas,
     Transacaos,
   ],
 )
@@ -194,7 +235,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase([QueryExecutor? executor]) : super(executor ?? _openConnection());
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   @override
   MigrationStrategy get migration {
@@ -292,18 +333,57 @@ class AppDatabase extends _$AppDatabase {
             log('Migration error creating indices: $e');
           }
         }
+        if (from < 7) {
+          try {
+            await m.createTable(cartoesCredito);
+          } catch (e) {
+            log('Migration error for cartoesCredito: $e');
+          }
+          try {
+            await m.createTable(faturas);
+          } catch (e) {
+            log('Migration error for faturas: $e');
+          }
+          for (final col in [
+            transacaos.cartaoCreditoId,
+            transacaos.faturaId,
+            transacaos.dataCompra,
+          ]) {
+            try {
+              await m.addColumn(transacaos, col);
+            } catch (e) {
+              log('Migration error adding column to transacaos: $e');
+            }
+          }
+          for (final sql in const [
+            'CREATE INDEX IF NOT EXISTS idx_cartoes_user ON cartoes_credito (user_id);',
+            'CREATE INDEX IF NOT EXISTS idx_cartoes_arquivado ON cartoes_credito (arquivado);',
+            'CREATE INDEX IF NOT EXISTS idx_faturas_user ON faturas (user_id);',
+            'CREATE INDEX IF NOT EXISTS idx_faturas_cartao ON faturas (cartao_id);',
+            'CREATE INDEX IF NOT EXISTS idx_faturas_ano_mes ON faturas (ano, mes);',
+            'CREATE INDEX IF NOT EXISTS idx_transacao_cartao ON transacaos (cartao_credito_id);',
+            'CREATE INDEX IF NOT EXISTS idx_transacao_fatura ON transacaos (fatura_id);',
+          ]) {
+            try {
+              await customStatement(sql);
+            } catch (e) {
+              log('Migration error creating v7 index: $e');
+            }
+          }
+        }
       },
       beforeOpen: (details) async {
-        try {
-          await customStatement(
-            'ALTER TABLE categoria_transacoes ADD COLUMN icone TEXT;',
-          );
-        } catch (_) {}
-        try {
-          await customStatement(
-            'ALTER TABLE tarefa_habitos ADD COLUMN arquivado INTEGER NOT NULL DEFAULT 0;',
-          );
-        } catch (_) {}
+        for (final sql in const [
+          'ALTER TABLE categoria_transacoes ADD COLUMN icone TEXT;',
+          'ALTER TABLE tarefa_habitos ADD COLUMN arquivado INTEGER NOT NULL DEFAULT 0;',
+          'ALTER TABLE transacaos ADD COLUMN cartao_credito_id TEXT;',
+          'ALTER TABLE transacaos ADD COLUMN fatura_id TEXT;',
+          'ALTER TABLE transacaos ADD COLUMN data_compra INTEGER;',
+        ]) {
+          try {
+            await customStatement(sql);
+          } catch (_) {}
+        }
         try {
           await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_transacao_competencia ON transacaos (data_competencia);',
@@ -316,6 +396,27 @@ class AppDatabase extends _$AppDatabase {
           );
           await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_transacao_categoria ON transacaos (categoria_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transacao_cartao ON transacaos (cartao_credito_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_transacao_fatura ON transacaos (fatura_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_cartoes_user ON cartoes_credito (user_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_cartoes_arquivado ON cartoes_credito (arquivado);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_faturas_user ON faturas (user_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_faturas_cartao ON faturas (cartao_id);',
+          );
+          await customStatement(
+            'CREATE INDEX IF NOT EXISTS idx_faturas_ano_mes ON faturas (ano, mes);',
           );
           await customStatement(
             'CREATE INDEX IF NOT EXISTS idx_historico_usuario ON historico_tarefas_habitos (usuario);',
@@ -378,6 +479,8 @@ class AppDatabase extends _$AppDatabase {
   Future<void> clearAllUserData() async {
     await transaction(() async {
       await delete(transacaos).go();
+      await delete(faturas).go();
+      await delete(cartoesCredito).go();
       await delete(contas).go();
       await delete(contatos).go();
       await delete(categoriaTransacoes).go();
