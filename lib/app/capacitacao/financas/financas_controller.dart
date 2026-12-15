@@ -4,14 +4,34 @@ import 'dart:developer';
 
 import 'package:appwrite/appwrite.dart';
 import 'package:mobx/mobx.dart' as mobx;
+import 'package:ppvdigital/app/capacitacao/financas/services/cartao_fatura_service.dart';
 import 'package:ppvdigital/app/capacitacao/financas/services/recorrencia_service.dart';
 import 'package:ppvdigital/core.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/enums.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/repositories/financas_repository.dart';
+
+class MigracaoContaResultado {
+  const MigracaoContaResultado({
+    required this.sucesso,
+    this.cartaoCriado,
+    this.faturasCriadas = 0,
+    this.transacoesMigradas = 0,
+    this.erro,
+  });
+
+  final bool sucesso;
+  final CartaoCreditoModel? cartaoCriado;
+  final int faturasCriadas;
+  final int transacoesMigradas;
+  final String? erro;
+}
 
 class FinancasController {
   FinancasController(this.repository);
@@ -49,6 +69,14 @@ class FinancasController {
       mobx.ObservableList<ContaModel>(name: 'contasList');
   List<ContaModel> get contasList => _contasList;
 
+  final mobx.ObservableList<CartaoCreditoModel> _cartoesList =
+      mobx.ObservableList<CartaoCreditoModel>(name: 'cartoesList');
+  List<CartaoCreditoModel> get cartoesList => _cartoesList;
+
+  final mobx.ObservableList<FaturaModel> _faturasList =
+      mobx.ObservableList<FaturaModel>(name: 'faturasList');
+  List<FaturaModel> get faturasList => _faturasList;
+
   final mobx.ObservableList<CategoriaTransacaoModel> _categoriasList =
       mobx.ObservableList<CategoriaTransacaoModel>(name: 'categoriasList');
   List<CategoriaTransacaoModel> get categoriasList => _categoriasList;
@@ -70,6 +98,8 @@ class FinancasController {
 
   StreamSubscription? _contatosSub;
   StreamSubscription? _contasSub;
+  StreamSubscription? _cartoesSub;
+  StreamSubscription? _faturasSub;
   StreamSubscription? _categoriasSub;
   StreamSubscription? _transacoesSub;
   DateTime? _subscribedMonth;
@@ -131,6 +161,22 @@ class FinancasController {
       mobx.runInAction(() {
         _contasList.clear();
         _contasList.addAll(data);
+      });
+    });
+
+    _cartoesSub?.cancel();
+    _cartoesSub = repository.watchCartoes(usuarioId: user).listen((data) {
+      mobx.runInAction(() {
+        _cartoesList.clear();
+        _cartoesList.addAll(data);
+      });
+    });
+
+    _faturasSub?.cancel();
+    _faturasSub = repository.watchFaturas(usuarioId: user).listen((data) {
+      mobx.runInAction(() {
+        _faturasList.clear();
+        _faturasList.addAll(data);
       });
     });
 
@@ -245,13 +291,34 @@ class FinancasController {
       );
       final List<String> contaIds = contas.map((c) => c.id).toList();
 
+      // 1b. Fetch and cache cartoes & faturas incrementally
+      final cartoes = await repository.getCartoes(
+        usuarioId: user,
+        lastSyncedAt: lastSyncedAt,
+      );
+      final List<String> cartaoIds = cartoes.map((c) => c.id).toList();
+      final faturas = await repository.getFaturas(
+        usuarioId: user,
+        lastSyncedAt: lastSyncedAt,
+      );
+      mobx.runInAction(() {
+        if (cartoes.isNotEmpty || lastSyncedAt == null) {
+          _cartoesList.clear();
+          _cartoesList.addAll(cartoes);
+        }
+        if (faturas.isNotEmpty || lastSyncedAt == null) {
+          _faturasList.clear();
+          _faturasList.addAll(faturas);
+        }
+      });
+
       // 2. Fetch and cache categorias incrementally
       await repository.getCategorias(
         usuarioId: user,
         lastSyncedAt: lastSyncedAt,
       );
 
-      if (contaIds.isNotEmpty) {
+      if (contaIds.isNotEmpty || cartaoIds.isNotEmpty) {
         final bool isMonthAlreadySynced =
             !forceSync && _syncedMonths.contains(monthKey);
 
@@ -259,6 +326,7 @@ class FinancasController {
         await repository.getTransacoes(
           usuarioId: user,
           contaIds: contaIds,
+          cartaoIds: cartaoIds,
           targetMonth: targetMonth,
           lastSyncedAt: isMonthAlreadySynced ? lastSyncedAt : null,
         );
@@ -282,6 +350,7 @@ class FinancasController {
         await repository.getTransacoes(
           usuarioId: user,
           contaIds: contaIds,
+          cartaoIds: cartaoIds,
           beforeDate: firstDayOfMonth,
           lastSyncedAt: isPastAlreadySynced ? lastSyncedAt : null,
         );
@@ -309,10 +378,14 @@ class FinancasController {
   void reset() {
     _contatosSub?.cancel();
     _contasSub?.cancel();
+    _cartoesSub?.cancel();
+    _faturasSub?.cancel();
     _categoriasSub?.cancel();
     _transacoesSub?.cancel();
     _contatosSub = null;
     _contasSub = null;
+    _cartoesSub = null;
+    _faturasSub = null;
     _categoriasSub = null;
     _transacoesSub = null;
 
@@ -327,6 +400,8 @@ class FinancasController {
 
     mobx.runInAction(() {
       _contasList.clear();
+      _cartoesList.clear();
+      _faturasList.clear();
       _categoriasList.clear();
       _contatosList.clear();
       _transacoesList.clear();
@@ -450,6 +525,498 @@ class FinancasController {
     }
   }
 
+  Future<String> _resolveCurrentUserId() async {
+    final loginCtrl = Core.maybeLoginController;
+    if (loginCtrl != null && loginCtrl.currentUser == null) {
+      try {
+        await loginCtrl.loadUser();
+      } catch (_) {}
+    }
+    return loginCtrl?.currentUser?.$id ?? '';
+  }
+
+  Future<CartaoCreditoModel?> _findCartaoById(
+    String cartaoId,
+    String userId,
+  ) async {
+    final inMem = _cartoesList.where((c) => c.id == cartaoId);
+    if (inMem.isNotEmpty) return inMem.first;
+    final local = await repository.getCartoes(
+      usuarioId: userId,
+      forceLocal: true,
+    );
+    final matches = local.where((c) => c.id == cartaoId);
+    return matches.isNotEmpty ? matches.first : null;
+  }
+
+  Future<FaturaModel?> _findFaturaById(String faturaId, String userId) async {
+    final inMem = _faturasList.where((f) => f.id == faturaId);
+    if (inMem.isNotEmpty) return inMem.first;
+    final local = await repository.getFaturas(
+      usuarioId: userId,
+      forceLocal: true,
+    );
+    final matches = local.where((f) => f.id == faturaId);
+    return matches.isNotEmpty ? matches.first : null;
+  }
+
+  Future<CartaoCreditoModel?> createCartao({
+    required String nome,
+    required String modoFechamento,
+    required int diaFechamento,
+    required int diaVencimento,
+    double? limite,
+    String? contaPagamentoId,
+    String? corHex,
+    bool arquivado = false,
+  }) async {
+    try {
+      final String user = await _resolveCurrentUserId();
+      final model = CartaoCreditoModel(
+        id: ID.unique(),
+        userId: user,
+        nome: nome,
+        modoFechamento: modoFechamento,
+        diaFechamento: diaFechamento,
+        diaVencimento: diaVencimento,
+        limite: limite,
+        contaPagamentoId: contaPagamentoId,
+        corHex: corHex,
+        arquivado: arquivado,
+      );
+      final created = await repository.createCartao(cartao: model);
+      if (created != null) {
+        mobx.runInAction(() {
+          if (!_cartoesList.any((c) => c.id == created.id)) {
+            _cartoesList.add(created);
+          }
+        });
+        await loadDocuments();
+      }
+      return created;
+    } catch (e) {
+      log('Error creating credit card: $e');
+      return null;
+    }
+  }
+
+  Future<bool> updateCartao(CartaoCreditoModel cartao) async {
+    try {
+      final ok = await repository.updateCartao(cartao: cartao);
+      if (ok) {
+        mobx.runInAction(() {
+          final idx = _cartoesList.indexWhere((c) => c.id == cartao.id);
+          if (idx != -1) {
+            _cartoesList[idx] = cartao;
+          } else {
+            _cartoesList.add(cartao);
+          }
+        });
+        await loadDocuments();
+      }
+      return ok;
+    } catch (e) {
+      log('Error updating credit card: $e');
+      return false;
+    }
+  }
+
+  Future<bool> deleteCartao(String id) async {
+    try {
+      final ok = await repository.deleteCartao(id: id);
+      if (ok) {
+        mobx.runInAction(() {
+          _cartoesList.removeWhere((c) => c.id == id);
+          _faturasList.removeWhere((f) => f.cartaoId == id);
+        });
+        await loadDocuments();
+      }
+      return ok;
+    } catch (e) {
+      log('Error deleting credit card: $e');
+      return false;
+    }
+  }
+
+  Future<FaturaModel?> obterOuCriarFatura({
+    required CartaoCreditoModel cartao,
+    required int ano,
+    required int mes,
+  }) async {
+    final norm = DateTime(ano, mes);
+    final String user = cartao.userId.isNotEmpty
+        ? cartao.userId
+        : await _resolveCurrentUserId();
+
+    final existingInMem = _faturasList.where(
+      (f) =>
+          f.cartaoId == cartao.id &&
+          f.ano == norm.year &&
+          f.mes == norm.month,
+    );
+    if (existingInMem.isNotEmpty) {
+      return existingInMem.first;
+    }
+
+    final localFaturas = await repository.getFaturas(
+      usuarioId: user,
+      cartaoId: cartao.id,
+      forceLocal: true,
+    );
+    final existingLocal = localFaturas.where(
+      (f) => f.ano == norm.year && f.mes == norm.month,
+    );
+    if (existingLocal.isNotEmpty) {
+      final found = existingLocal.first;
+      mobx.runInAction(() {
+        if (!_faturasList.any((f) => f.id == found.id)) {
+          _faturasList.add(found);
+        }
+      });
+      return found;
+    }
+
+    final ciclo = CartaoFaturaService.calcularDatasCiclo(
+      cartao: cartao,
+      ano: norm.year,
+      mes: norm.month,
+    );
+    final nova = FaturaModel(
+      id: ID.unique(),
+      userId: user,
+      cartaoId: cartao.id,
+      ano: ciclo.ano,
+      mes: ciclo.mes,
+      dataFechamento: ciclo.dataFechamento,
+      dataVencimento: ciclo.dataVencimento,
+    );
+    final created = await repository.createFatura(fatura: nova);
+    if (created != null) {
+      mobx.runInAction(() {
+        if (!_faturasList.any((f) => f.id == created.id)) {
+          _faturasList.add(created);
+        }
+      });
+    }
+    return created;
+  }
+
+  Future<void> _recalcularESalvarFaturas(Set<String> faturaIds) async {
+    if (faturaIds.isEmpty) return;
+    final String user = await _resolveCurrentUserId();
+    final localTxs = await repository.getTransacoes(
+      usuarioId: user,
+      contaIds: const [],
+      forceLocal: true,
+    );
+    final List<TransacaoModel> allTxs = localTxs.isNotEmpty
+        ? localTxs
+        : _transacoesList.toList();
+    final localFaturas = await repository.getFaturas(
+      usuarioId: user,
+      forceLocal: true,
+    );
+
+    for (final fid in faturaIds) {
+      if (fid.isEmpty) continue;
+      FaturaModel? fatura;
+      final memMatch = _faturasList.where((f) => f.id == fid);
+      if (memMatch.isNotEmpty) {
+        fatura = memMatch.first;
+      } else {
+        final locMatch = localFaturas.where((f) => f.id == fid);
+        if (locMatch.isNotEmpty) fatura = locMatch.first;
+      }
+      if (fatura == null) continue;
+
+      final updated = CartaoFaturaService.recalcularFatura(
+        fatura: fatura,
+        transacoes: allTxs,
+      );
+      await repository.updateFatura(fatura: updated);
+      mobx.runInAction(() {
+        final idx = _faturasList.indexWhere((f) => f.id == updated.id);
+        if (idx != -1) {
+          _faturasList[idx] = updated;
+        } else {
+          _faturasList.add(updated);
+        }
+      });
+    }
+  }
+
+  Future<bool> atualizarDatasFatura({
+    required String faturaId,
+    required DateTime novaDataFechamento,
+    required DateTime novaDataVencimento,
+  }) async {
+    try {
+      final String user = await _resolveCurrentUserId();
+      final FaturaModel? fatura = await _findFaturaById(faturaId, user);
+      if (fatura == null) return false;
+
+      final localTxs = await repository.getTransacoes(
+        usuarioId: user,
+        contaIds: const [],
+        forceLocal: true,
+      );
+      final List<TransacaoModel> allTxs = localTxs.isNotEmpty
+          ? localTxs
+          : _transacoesList.toList();
+
+      final FaturaModel updatedFatura = CartaoFaturaService.recalcularFatura(
+        fatura: fatura.copyWith(
+          dataFechamento: novaDataFechamento,
+          dataVencimento: novaDataVencimento,
+        ),
+        transacoes: allTxs,
+      );
+
+      await repository.updateFatura(fatura: updatedFatura);
+      mobx.runInAction(() {
+        final idx = _faturasList.indexWhere((f) => f.id == updatedFatura.id);
+        if (idx != -1) {
+          _faturasList[idx] = updatedFatura;
+        }
+      });
+
+      final List<Map<String, dynamic>> ops = [];
+      for (final t in allTxs) {
+        if (t.fatura?.id == faturaId && !t.isPagamentoFatura) {
+          ops.add({
+            'action': 'update',
+            'databaseId': Core.databaseId,
+            'tableId': Core.tableTransacoes,
+            'rowId': t.id,
+            'data': {
+              'dataCompetencia': novaDataVencimento.toIso8601String(),
+            },
+          });
+        }
+      }
+      if (ops.isNotEmpty) {
+        await repository.executeBatchOperations(ops);
+      }
+      await loadDocuments();
+      return true;
+    } catch (e) {
+      log('Error updating invoice dates: $e');
+      return false;
+    }
+  }
+
+  Future<bool> registrarPagamentoFatura({
+    required String faturaId,
+    required String contaOrigemId,
+    required double valor,
+    DateTime? dataPagamento,
+    bool consolidada = true,
+    String? descricao,
+  }) async {
+    if (valor <= 0) return false;
+    try {
+      final String user = await _resolveCurrentUserId();
+      final FaturaModel? fatura = await _findFaturaById(faturaId, user);
+      if (fatura == null) return false;
+      final CartaoCreditoModel? cartao = await _findCartaoById(
+        fatura.cartaoId,
+        user,
+      );
+
+      final DateTime effectiveDate = dataPagamento ?? DateTime.now();
+      final String desc =
+          (descricao != null && descricao.trim().isNotEmpty)
+          ? descricao.trim()
+          : 'Pagamento Fatura ${cartao?.nome ?? 'Cartão'} (${fatura.mes.toString().padLeft(2, '0')}/${fatura.ano})';
+
+      final List<Map<String, dynamic>> ops = [
+        {
+          'action': 'create',
+          'databaseId': Core.databaseId,
+          'tableId': Core.tableTransacoes,
+          'rowId': ID.unique(),
+          'data': {
+            'descricao': desc,
+            'valor': valor,
+            'tipo': TipoTransacao.pagamentoFatura.value,
+            'dataCompetencia': effectiveDate.toIso8601String(),
+            'conta': contaOrigemId,
+            'cartaoCredito': fatura.cartaoId,
+            'fatura': fatura.id,
+            'consolidada': consolidada,
+          },
+        },
+      ];
+
+      if (consolidada) {
+        await updateAccountBalance(contaOrigemId, -valor);
+      }
+      await repository.executeBatchOperations(ops);
+      await _recalcularESalvarFaturas({fatura.id});
+      await loadDocuments();
+      return true;
+    } catch (e) {
+      log('Error registering invoice payment: $e');
+      return false;
+    }
+  }
+
+  Future<bool> excluirPagamentoFatura(TransacaoModel pagamento) {
+    return deleteTransaction(
+      transacao: pagamento,
+      deleteOption: 'only_current',
+    );
+  }
+
+  Future<MigracaoContaResultado> migrarContaParaCartao({
+    required ContaModel contaOrigem,
+    required List<TransacaoModel> todasTransacoesDaConta,
+    required CartaoCreditoModel cartaoConfigurado,
+    bool excluirContaAntiga = true,
+  }) async {
+    try {
+      final String user = cartaoConfigurado.userId.isNotEmpty
+          ? cartaoConfigurado.userId
+          : await _resolveCurrentUserId();
+      final CartaoCreditoModel cardToUse = cartaoConfigurado.copyWith(
+        id: cartaoConfigurado.id.isNotEmpty
+            ? cartaoConfigurado.id
+            : ID.unique(),
+        userId: user,
+      );
+
+      // Idempotência: verifica se o cartão já existe
+      final existingCards = await repository.getCartoes(usuarioId: user);
+      CartaoCreditoModel? savedCard;
+      final cardMatch = existingCards.where((c) => c.id == cardToUse.id);
+      if (cardMatch.isNotEmpty) {
+        savedCard = cardMatch.first;
+      } else {
+        savedCard = await repository.createCartao(cartao: cardToUse);
+      }
+      if (savedCard == null) {
+        return const MigracaoContaResultado(
+          sucesso: false,
+          erro: 'Não foi possível criar o cartão de crédito.',
+        );
+      }
+
+      final plano = CartaoFaturaService.planejarMigracaoContaParaCartao(
+        contaOrigem: contaOrigem,
+        todasTransacoesDaConta: todasTransacoesDaConta,
+        cartaoConfigurado: savedCard,
+      );
+
+      final existingFaturas = await repository.getFaturas(
+        usuarioId: user,
+        cartaoId: savedCard.id,
+      );
+      final Map<String, FaturaModel> faturasByKey = {
+        for (final f in existingFaturas) f.competenciaKey: f,
+      };
+
+      int faturasCriadas = 0;
+      int transacoesMigradas = 0;
+      final List<Map<String, dynamic>> ops = [];
+      final Set<String> faturaIdsToRecalculate = {};
+
+      for (final fPreview in plano.faturas) {
+        FaturaModel? fatura = faturasByKey[fPreview.competenciaKey];
+        if (fatura == null) {
+          fatura = await repository.createFatura(
+            fatura: FaturaModel(
+              id: ID.unique(),
+              userId: user,
+              cartaoId: savedCard.id,
+              ano: fPreview.ano,
+              mes: fPreview.mes,
+              dataFechamento: fPreview.dataFechamento,
+              dataVencimento: fPreview.dataVencimento,
+              status: fPreview.status,
+              valorTotal: fPreview.valorTotal,
+              valorPago: fPreview.valorPago,
+            ),
+          );
+          if (fatura != null) {
+            faturasCriadas++;
+            faturasByKey[fPreview.competenciaKey] = fatura;
+          }
+        }
+        if (fatura == null) continue;
+        faturaIdsToRecalculate.add(fatura.id);
+
+        for (final compra in fPreview.compras) {
+          ops.add({
+            'action': 'update',
+            'databaseId': Core.databaseId,
+            'tableId': Core.tableTransacoes,
+            'rowId': compra.id,
+            'data': {
+              'conta': null,
+              'contaDestino': null,
+              'cartaoCredito': savedCard.id,
+              'fatura': fatura.id,
+              'dataCompra': (compra.dataCompra ?? compra.dataCompetencia)
+                  .toIso8601String(),
+              'dataCompetencia': fatura.dataVencimento.toIso8601String(),
+              'consolidada': false,
+            },
+          });
+          transacoesMigradas++;
+        }
+
+        for (final pag in fPreview.pagamentos) {
+          ops.add({
+            'action': 'update',
+            'databaseId': Core.databaseId,
+            'tableId': Core.tableTransacoes,
+            'rowId': pag.id,
+            'data': {
+              'tipo': TipoTransacao.pagamentoFatura.value,
+              'contaDestino': null,
+              'cartaoCredito': savedCard.id,
+              'fatura': fatura.id,
+              'dataCompetencia': pag.dataCompetencia.toIso8601String(),
+            },
+          });
+          transacoesMigradas++;
+        }
+      }
+
+      // Executa em lotes de 50 operações
+      for (int i = 0; i < ops.length; i += 50) {
+        final chunk = ops.sublist(i, i + 50 > ops.length ? ops.length : i + 50);
+        await repository.executeBatchOperations(chunk);
+      }
+
+      if (excluirContaAntiga) {
+        await repository.deleteConta(id: contaOrigem.id);
+      } else {
+        await repository.updateConta(
+          id: contaOrigem.id,
+          name: contaOrigem.name,
+          saldoAtual: 0.0,
+        );
+      }
+
+      await loadDocuments(forceSync: true);
+      await _recalcularESalvarFaturas(faturaIdsToRecalculate);
+
+      return MigracaoContaResultado(
+        sucesso: true,
+        cartaoCriado: savedCard,
+        faturasCriadas: faturasCriadas,
+        transacoesMigradas: transacoesMigradas,
+      );
+    } catch (e) {
+      log('Error migrating account to credit card: $e');
+      return MigracaoContaResultado(
+        sucesso: false,
+        erro: e.toString(),
+      );
+    }
+  }
+
   Future<bool> createTransacao({
     required String descricao,
     required double valor,
@@ -471,15 +1038,48 @@ class FinancasController {
     String? devedorContatoId,
     String? credorContatoId,
     String? pagadorRecebedorId,
+    String? cartaoCreditoId,
+    String? faturaId,
+    DateTime? dataCompra,
   }) async {
     try {
-      final loginCtrl = Core.maybeLoginController;
-      if (loginCtrl != null && loginCtrl.currentUser == null) {
-        try {
-          await loginCtrl.loadUser();
-        } catch (_) {}
+      final String user = await _resolveCurrentUserId();
+      final bool isCardFlow =
+          cartaoCreditoId != null &&
+          cartaoCreditoId.isNotEmpty &&
+          tipo != TipoTransacao.transferencia.value &&
+          tipo != TipoTransacao.pagamentoFatura.value;
+
+      CartaoCreditoModel? targetCartao;
+      FaturaModel? baseFatura;
+      final DateTime baseDataCompra = dataCompra ?? dataCompetencia;
+      final bool effectiveConsolidada = !isCardFlow && consolidada;
+      final String? effectiveContaId = isCardFlow ? null : contaId;
+      final String? effectiveContaDestinoId = isCardFlow
+          ? null
+          : contaDestinoId;
+      final Set<String> touchedFaturaIds = {};
+
+      if (isCardFlow) {
+        targetCartao = await _findCartaoById(cartaoCreditoId, user);
+        if (targetCartao == null) return false;
+        if (faturaId != null && faturaId.isNotEmpty) {
+          baseFatura = await _findFaturaById(faturaId, user);
+        }
+        if (baseFatura == null) {
+          final ciclo = CartaoFaturaService.determinarCompetenciaParaCompra(
+            cartao: targetCartao,
+            dataCompra: baseDataCompra,
+          );
+          baseFatura = await obterOuCriarFatura(
+            cartao: targetCartao,
+            ano: ciclo.ano,
+            mes: ciclo.mes,
+          );
+        }
+        if (baseFatura == null) return false;
       }
-      final String user = loginCtrl?.currentUser?.$id ?? '';
+
       final userContato = _contatosList.firstWhere(
         (c) => c.userId == user,
         orElse: () => ContatoModel(id: '', ownerId: '', nome: ''),
@@ -529,7 +1129,7 @@ class FinancasController {
         String? srcConta,
         String? dstConta,
       ) {
-        if (!consolidada) return;
+        if (!effectiveConsolidada) return;
         if (txTipo == 'despesa' && srcConta != null) {
           addAccountDelta(srcConta, -txValor);
         } else if (txTipo == 'receita' && srcConta != null) {
@@ -580,12 +1180,24 @@ class FinancasController {
         });
       }
 
-      final List<({String descricao, DateTime dataCompetencia})> entries;
+      final List<
+        ({
+          String descricao,
+          DateTime dataCompetencia,
+          DateTime? dataCompra,
+          String? faturaId,
+        })
+      >
+      entries = [];
       DateTime? effectiveFimRecorrencia;
+      final DateTime baseInputDate = isCardFlow
+          ? baseDataCompra
+          : dataCompetencia;
+
       if (recorrente) {
         final parcelas = RecorrenciaService.gerarParcelas(
           descricao: descricao,
-          dataCompetencia: dataCompetencia,
+          dataCompetencia: baseInputDate,
           recorrente: recorrente,
           recorrenciaIndeterminada: recorrenciaIndeterminada,
           tipoRecorrencia: tipoRecorrencia,
@@ -593,17 +1205,68 @@ class FinancasController {
           totalParcelas: totalParcelas,
           parcelaInicio: parcelaInicio,
         );
+        for (int i = 0; i < parcelas.length; i++) {
+          final p = parcelas[i];
+          if (isCardFlow && targetCartao != null && baseFatura != null) {
+            final FaturaModel? parcelaFatura;
+            if (i == 0) {
+              parcelaFatura = baseFatura;
+            } else if (TipoRecorrencia.fromString(tipoRecorrencia) ==
+                TipoRecorrencia.mes) {
+              parcelaFatura = await obterOuCriarFatura(
+                cartao: targetCartao,
+                ano: baseFatura.ano,
+                mes: baseFatura.mes + (i * frequencia),
+              );
+            } else {
+              final ciclo = CartaoFaturaService.determinarCompetenciaParaCompra(
+                cartao: targetCartao,
+                dataCompra: p.dataCompetencia,
+              );
+              parcelaFatura = await obterOuCriarFatura(
+                cartao: targetCartao,
+                ano: ciclo.ano,
+                mes: ciclo.mes,
+              );
+            }
+            if (parcelaFatura != null) {
+              touchedFaturaIds.add(parcelaFatura.id);
+              entries.add((
+                descricao: p.descricao,
+                dataCompetencia: parcelaFatura.dataVencimento,
+                dataCompra: p.dataCompetencia,
+                faturaId: parcelaFatura.id,
+              ));
+            }
+          } else {
+            entries.add((
+              descricao: p.descricao,
+              dataCompetencia: p.dataCompetencia,
+              dataCompra: null,
+              faturaId: null,
+            ));
+          }
+        }
         effectiveFimRecorrencia =
             fimRecorrencia ??
-            (parcelas.isNotEmpty ? parcelas.last.dataCompetencia : null);
-        entries = parcelas
-            .map(
-              (p) =>
-                  (descricao: p.descricao, dataCompetencia: p.dataCompetencia),
-            )
-            .toList();
+            (entries.isNotEmpty ? entries.last.dataCompetencia : null);
       } else {
-        entries = [(descricao: descricao, dataCompetencia: dataCompetencia)];
+        if (isCardFlow && baseFatura != null) {
+          touchedFaturaIds.add(baseFatura.id);
+          entries.add((
+            descricao: descricao,
+            dataCompetencia: baseFatura.dataVencimento,
+            dataCompra: baseDataCompra,
+            faturaId: baseFatura.id,
+          ));
+        } else {
+          entries.add((
+            descricao: descricao,
+            dataCompetencia: dataCompetencia,
+            dataCompra: null,
+            faturaId: null,
+          ));
+        }
       }
 
       Future<String?> maybeCreateRecorrencia() async {
@@ -647,15 +1310,19 @@ class FinancasController {
               'valor': userShareValue,
               'tipo': tipo,
               'dataCompetencia': entry.dataCompetencia.toIso8601String(),
-              'conta': contaId,
-              'consolidada': consolidada,
+              if (entry.dataCompra != null)
+                'dataCompra': entry.dataCompra!.toIso8601String(),
+              'conta': effectiveContaId,
+              if (isCardFlow) 'cartaoCredito': targetCartao?.id,
+              if (entry.faturaId != null) 'fatura': entry.faturaId,
+              'consolidada': effectiveConsolidada,
               'categoria': categoriaId,
               'recorrencia': ?recId,
               'devedorContato': refDevedor,
               'credorContato': refCredor,
             },
           });
-          applyConsolidationDelta(tipo, userShareValue, contaId, null);
+          applyConsolidationDelta(tipo, userShareValue, effectiveContaId, null);
           stageSelfDivisionOp(tRowId);
         }
       } else {
@@ -673,16 +1340,25 @@ class FinancasController {
               'valor': valor,
               'tipo': tipo,
               'dataCompetencia': entry.dataCompetencia.toIso8601String(),
-              'conta': contaId,
-              'contaDestino': contaDestinoId,
-              'consolidada': consolidada,
+              if (entry.dataCompra != null)
+                'dataCompra': entry.dataCompra!.toIso8601String(),
+              'conta': effectiveContaId,
+              'contaDestino': effectiveContaDestinoId,
+              if (isCardFlow) 'cartaoCredito': targetCartao?.id,
+              if (entry.faturaId != null) 'fatura': entry.faturaId,
+              'consolidada': effectiveConsolidada,
               'categoria': categoriaId,
               'recorrencia': ?recId,
               'devedorContato': devedorContatoId,
               'credorContato': credorContatoId,
             },
           });
-          applyConsolidationDelta(tipo, valor, contaId, contaDestinoId);
+          applyConsolidationDelta(
+            tipo,
+            valor,
+            effectiveContaId,
+            effectiveContaDestinoId,
+          );
           stageDivisionOps(tRowId, divisao);
         }
 
@@ -719,7 +1395,7 @@ class FinancasController {
                   'valor': shareValue,
                   'tipo': refundType,
                   'dataCompetencia': entry.dataCompetencia.toIso8601String(),
-                  'conta': contaId,
+                  'conta': effectiveContaId,
                   'consolidada': false,
                   'categoria': categoriaId,
                   'recorrencia': ?refundRecId,
@@ -743,12 +1419,57 @@ class FinancasController {
         await repository.executeBatchOperations(ops);
       }
 
-      FinancasController.defaultDataCompetencia = dataCompetencia;
+      if (touchedFaturaIds.isNotEmpty) {
+        await _recalcularESalvarFaturas(touchedFaturaIds);
+      }
+
+      FinancasController.defaultDataCompetencia = entries.isNotEmpty
+          ? entries.first.dataCompetencia
+          : dataCompetencia;
       await loadDocuments();
       return true;
     } catch (e) {
       log('Error creating transaction: $e');
       return false;
+    }
+  }
+
+  void _accumulateBalanceRevert(
+    TransacaoModel t,
+    void Function(String? id, double delta) addAccountDelta,
+  ) {
+    if (!t.consolidada) return;
+    if ((t.tipo == 'despesa' || t.isPagamentoFatura) && t.conta != null) {
+      addAccountDelta(t.conta!.id, t.valor);
+    } else if (t.tipo == 'receita' && t.conta != null) {
+      addAccountDelta(t.conta!.id, -t.valor);
+    } else if (t.tipo == 'transferencia' &&
+        t.conta != null &&
+        t.contaDestino != null) {
+      addAccountDelta(t.conta!.id, t.valor);
+      addAccountDelta(t.contaDestino!.id, -t.valor);
+    }
+  }
+
+  void _accumulateBalanceApply(
+    String tipo,
+    double valor,
+    bool consolidada,
+    String? contaId,
+    String? contaDestinoId,
+    void Function(String? id, double delta) addAccountDelta,
+  ) {
+    if (!consolidada) return;
+    if ((tipo == 'despesa' || tipo == TipoTransacao.pagamentoFatura.value) &&
+        contaId != null) {
+      addAccountDelta(contaId, -valor);
+    } else if (tipo == 'receita' && contaId != null) {
+      addAccountDelta(contaId, valor);
+    } else if (tipo == 'transferencia' &&
+        contaId != null &&
+        contaDestinoId != null) {
+      addAccountDelta(contaId, -valor);
+      addAccountDelta(contaDestinoId, valor);
     }
   }
 
@@ -771,8 +1492,12 @@ class FinancasController {
     String? tipoRecorrencia,
     int? frequencia,
     int? totalParcelas,
+    String? cartaoCreditoId,
+    String? faturaId,
+    DateTime? dataCompra,
   }) async {
     try {
+      final String user = await _resolveCurrentUserId();
       final List<Map<String, dynamic>> ops = [];
       final Map<String, double> accountDeltas = {};
       void addAccountDelta(String? cId, double amount) {
@@ -783,19 +1508,103 @@ class FinancasController {
 
       // Find original transaction to check if consolidated state or amount changed
       final original = transacoesList.firstWhere((t) => t.id == id);
+      final Set<String> touchedFaturaIds = {};
+      if (original.fatura != null && original.fatura!.id.isNotEmpty) {
+        touchedFaturaIds.add(original.fatura!.id);
+      }
 
       // 1. Revert original balance effects if it was consolidated
-      if (original.consolidada) {
-        if (original.tipo == 'despesa' && original.conta != null) {
-          addAccountDelta(original.conta!.id, original.valor);
-        } else if (original.tipo == 'receita' && original.conta != null) {
-          addAccountDelta(original.conta!.id, -original.valor);
-        } else if (original.tipo == 'transferencia' &&
-            original.conta != null &&
-            original.contaDestino != null) {
-          addAccountDelta(original.conta!.id, original.valor);
-          addAccountDelta(original.contaDestino!.id, -original.valor);
+      _accumulateBalanceRevert(original, addAccountDelta);
+
+      final bool isCardFlow =
+          cartaoCreditoId != null &&
+          cartaoCreditoId.isNotEmpty &&
+          tipo != TipoTransacao.transferencia.value &&
+          tipo != TipoTransacao.pagamentoFatura.value;
+
+      CartaoCreditoModel? targetCartao;
+      FaturaModel? mainFatura;
+      final bool effectiveConsolidada = !isCardFlow && consolidada;
+      final String? effectiveContaId = isCardFlow ? null : contaId;
+      final String? effectiveContaDestinoId = isCardFlow
+          ? null
+          : contaDestinoId;
+      final DateTime? effectiveDataCompra = isCardFlow
+          ? (dataCompra ?? original.dataCompra ?? dataCompetencia)
+          : null;
+      DateTime effectiveDataCompetencia = dataCompetencia;
+
+      if (isCardFlow) {
+        targetCartao = await _findCartaoById(cartaoCreditoId, user);
+        if (targetCartao == null) return false;
+        if (faturaId != null && faturaId.isNotEmpty) {
+          mainFatura = await _findFaturaById(faturaId, user);
         }
+        if (mainFatura == null) {
+          final ciclo = CartaoFaturaService.determinarCompetenciaParaCompra(
+            cartao: targetCartao,
+            dataCompra: effectiveDataCompra!,
+          );
+          mainFatura = await obterOuCriarFatura(
+            cartao: targetCartao,
+            ano: ciclo.ano,
+            mes: ciclo.mes,
+          );
+        }
+        if (mainFatura == null) return false;
+        touchedFaturaIds.add(mainFatura.id);
+        effectiveDataCompetencia = mainFatura.dataVencimento;
+      }
+
+      Future<({DateTime dataCompetencia, DateTime? dataCompra, String? faturaId})>
+      resolveStepDates(
+        DateTime baseInput,
+        String stepTipoRec,
+        int stepFreq,
+        int stepOffset,
+      ) async {
+        final DateTime stepped = RecorrenciaService.calcularDataParcela(
+          dataBase: baseInput,
+          tipoRecorrencia: stepTipoRec,
+          frequencia: stepFreq,
+          stepIndex: stepOffset,
+        );
+        if (!isCardFlow || targetCartao == null || mainFatura == null) {
+          return (
+            dataCompetencia: stepped,
+            dataCompra: null,
+            faturaId: null,
+          );
+        }
+        final FaturaModel? stepFatura;
+        if (stepOffset == 0) {
+          stepFatura = mainFatura;
+        } else if (TipoRecorrencia.fromString(stepTipoRec) ==
+            TipoRecorrencia.mes) {
+          stepFatura = await obterOuCriarFatura(
+            cartao: targetCartao,
+            ano: mainFatura.ano,
+            mes: mainFatura.mes + (stepOffset * stepFreq),
+          );
+        } else {
+          final ciclo = CartaoFaturaService.determinarCompetenciaParaCompra(
+            cartao: targetCartao,
+            dataCompra: stepped,
+          );
+          stepFatura = await obterOuCriarFatura(
+            cartao: targetCartao,
+            ano: ciclo.ano,
+            mes: ciclo.mes,
+          );
+        }
+        if (stepFatura != null) {
+          touchedFaturaIds.add(stepFatura.id);
+        }
+        return (
+          dataCompetencia: stepFatura?.dataVencimento ?? effectiveDataCompetencia,
+          dataCompra: stepped,
+          faturaId: stepFatura?.id,
+        );
       }
 
       String? updatedRecId = original.recorrencia?.id;
@@ -826,13 +1635,16 @@ class FinancasController {
             ? (totalParcelas - startParcel + 1)
             : 1;
         final int loopLimit = totalParcelas == null ? 24 : remainingParcels;
+        final DateTime baseInput = isCardFlow
+            ? effectiveDataCompra!
+            : effectiveDataCompetencia;
 
         for (int i = 2; i <= loopLimit; i++) {
-          final DateTime nextDate = RecorrenciaService.calcularDataParcela(
-            dataBase: dataCompetencia,
-            tipoRecorrencia: tipoRecorrencia ?? 'mês',
-            frequencia: frequencia ?? 1,
-            stepIndex: i - 1,
+          final stepDates = await resolveStepDates(
+            baseInput,
+            tipoRecorrencia ?? 'mês',
+            frequencia ?? 1,
+            i - 1,
           );
           final int nextParcel = startParcel + i - 1;
           final String descFinal = totalParcelas == null
@@ -849,9 +1661,13 @@ class FinancasController {
               'descricao': descFinal,
               'valor': valor,
               'tipo': tipo,
-              'dataCompetencia': nextDate.toIso8601String(),
-              'conta': contaId,
-              'contaDestino': contaDestinoId,
+              'dataCompetencia': stepDates.dataCompetencia.toIso8601String(),
+              if (stepDates.dataCompra != null)
+                'dataCompra': stepDates.dataCompra!.toIso8601String(),
+              'conta': effectiveContaId,
+              'contaDestino': effectiveContaDestinoId,
+              if (isCardFlow) 'cartaoCredito': targetCartao?.id,
+              if (stepDates.faturaId != null) 'fatura': stepDates.faturaId,
               'consolidada': false,
               'categoria': categoriaId,
               'recorrencia': newRecId,
@@ -893,9 +1709,14 @@ class FinancasController {
               cleanDesc(trimmedDesc) == cleanDesc(original.descricao) &&
               (valor - original.valor).abs() < 0.001 &&
               tipo == original.tipo &&
-              dataCompetencia.isAtSameMomentAs(original.dataCompetencia) &&
-              contaId == original.conta?.id &&
-              contaDestinoId == original.contaDestino?.id &&
+              effectiveDataCompetencia.isAtSameMomentAs(
+                original.dataCompetencia,
+              ) &&
+              effectiveContaId == original.conta?.id &&
+              effectiveContaDestinoId == original.contaDestino?.id &&
+              (isCardFlow ? targetCartao?.id : null) ==
+                  original.cartaoCredito?.id &&
+              (isCardFlow ? mainFatura?.id : null) == original.fatura?.id &&
               categoriaId == original.categoria?.id &&
               devedorContatoId == original.devedorContato?.id &&
               credorContatoId == original.credorContato?.id;
@@ -992,7 +1813,7 @@ class FinancasController {
 
             final DateTime newSeriesFimRecorrencia =
                 RecorrenciaService.calcularDataParcela(
-                  dataBase: dataCompetencia,
+                  dataBase: effectiveDataCompetencia,
                   tipoRecorrencia: finalPeriod,
                   frequencia: finalFreq,
                   stepIndex: neededFutureCount,
@@ -1037,30 +1858,23 @@ class FinancasController {
             final int updateCount = existingCount < neededFutureCount
                 ? existingCount
                 : neededFutureCount;
+            final DateTime baseInput = isCardFlow
+                ? effectiveDataCompra!
+                : effectiveDataCompetencia;
 
             // 1. Update existing future transactions up to updateCount
             for (int j = 0; j < updateCount; j++) {
               final t = futureTrans[j];
-              // Revert balance if consolidated
-              if (t.consolidada) {
-                if (t.tipo == 'despesa' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                } else if (t.tipo == 'receita' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, -t.valor);
-                } else if (t.tipo == 'transferencia' &&
-                    t.conta != null &&
-                    t.contaDestino != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                  addAccountDelta(t.contaDestino!.id, -t.valor);
-                }
+              if (t.fatura != null && t.fatura!.id.isNotEmpty) {
+                touchedFaturaIds.add(t.fatura!.id);
               }
+              _accumulateBalanceRevert(t, addAccountDelta);
 
-              // Calculate new date based on offset (j + 1)
-              final newDate = RecorrenciaService.calcularDataParcela(
-                dataBase: dataCompetencia,
-                tipoRecorrencia: finalPeriod,
-                frequencia: finalFreq,
-                stepIndex: j + 1,
+              final stepDates = await resolveStepDates(
+                baseInput,
+                finalPeriod,
+                finalFreq,
+                j + 1,
               );
 
               final int nextParcel = currentParcel + j + 1;
@@ -1077,10 +1891,13 @@ class FinancasController {
                   'descricao': newDesc,
                   'valor': valor,
                   'tipo': tipo,
-                  'dataCompetencia': newDate.toIso8601String(),
-                  'conta': contaId,
-                  'contaDestino': contaDestinoId,
-                  'consolidada': consolidada,
+                  'dataCompetencia': stepDates.dataCompetencia.toIso8601String(),
+                  'dataCompra': stepDates.dataCompra?.toIso8601String(),
+                  'conta': effectiveContaId,
+                  'contaDestino': effectiveContaDestinoId,
+                  'cartaoCredito': isCardFlow ? targetCartao?.id : null,
+                  'fatura': stepDates.faturaId,
+                  'consolidada': effectiveConsolidada,
                   'categoria': categoriaId,
                   'recorrencia': updatedRecId,
                   'devedorContato': devedorContatoId,
@@ -1088,19 +1905,14 @@ class FinancasController {
                 },
               });
 
-              // Apply new balance
-              if (consolidada) {
-                if (tipo == 'despesa' && contaId != null) {
-                  addAccountDelta(contaId, -valor);
-                } else if (tipo == 'receita' && contaId != null) {
-                  addAccountDelta(contaId, valor);
-                } else if (tipo == 'transferencia' &&
-                    contaId != null &&
-                    contaDestinoId != null) {
-                  addAccountDelta(contaId, -valor);
-                  addAccountDelta(contaDestinoId, valor);
-                }
-              }
+              _accumulateBalanceApply(
+                tipo,
+                valor,
+                effectiveConsolidada,
+                effectiveContaId,
+                effectiveContaDestinoId,
+                addAccountDelta,
+              );
 
               // Stage division deletes and creates
               for (final oldDiv in t.divisoes) {
@@ -1131,18 +1943,10 @@ class FinancasController {
             // 2. Delete excess future transactions if needed
             for (int j = neededFutureCount; j < existingCount; j++) {
               final t = futureTrans[j];
-              if (t.consolidada) {
-                if (t.tipo == 'despesa' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                } else if (t.tipo == 'receita' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, -t.valor);
-                } else if (t.tipo == 'transferencia' &&
-                    t.conta != null &&
-                    t.contaDestino != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                  addAccountDelta(t.contaDestino!.id, -t.valor);
-                }
+              if (t.fatura != null && t.fatura!.id.isNotEmpty) {
+                touchedFaturaIds.add(t.fatura!.id);
               }
+              _accumulateBalanceRevert(t, addAccountDelta);
 
               for (final oldDiv in t.divisoes) {
                 ops.add({
@@ -1163,11 +1967,11 @@ class FinancasController {
 
             // 3. Create missing future transactions if needed
             for (int j = existingCount; j < neededFutureCount; j++) {
-              final newDate = RecorrenciaService.calcularDataParcela(
-                dataBase: dataCompetencia,
-                tipoRecorrencia: finalPeriod,
-                frequencia: finalFreq,
-                stepIndex: j + 1,
+              final stepDates = await resolveStepDates(
+                baseInput,
+                finalPeriod,
+                finalFreq,
+                j + 1,
               );
 
               final int nextParcel = currentParcel + j + 1;
@@ -1185,9 +1989,13 @@ class FinancasController {
                   'descricao': newDesc,
                   'valor': valor,
                   'tipo': tipo,
-                  'dataCompetencia': newDate.toIso8601String(),
-                  'conta': contaId,
-                  'contaDestino': contaDestinoId,
+                  'dataCompetencia': stepDates.dataCompetencia.toIso8601String(),
+                  if (stepDates.dataCompra != null)
+                    'dataCompra': stepDates.dataCompra!.toIso8601String(),
+                  'conta': effectiveContaId,
+                  'contaDestino': effectiveContaDestinoId,
+                  if (isCardFlow) 'cartaoCredito': targetCartao?.id,
+                  if (stepDates.faturaId != null) 'fatura': stepDates.faturaId,
                   'consolidada': false,
                   'categoria': categoriaId,
                   'recorrencia': updatedRecId,
@@ -1288,33 +2096,25 @@ class FinancasController {
             newMainDesc = totalParcelas == null
                 ? baseDesc
                 : '$baseDesc (Parcela $currentParcel/$totalParcelas)';
+            final DateTime baseInput = isCardFlow
+                ? effectiveDataCompra!
+                : effectiveDataCompetencia;
 
             // 1. Update existing transactions
             for (int j = 0; j < updateCount; j++) {
               final t = allSeriesTrans[j];
               if (t.id == original.id) continue;
-
-              // Revert balance if consolidated
-              if (t.consolidada) {
-                if (t.tipo == 'despesa' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                } else if (t.tipo == 'receita' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, -t.valor);
-                } else if (t.tipo == 'transferencia' &&
-                    t.conta != null &&
-                    t.contaDestino != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                  addAccountDelta(t.contaDestino!.id, -t.valor);
-                }
+              if (t.fatura != null && t.fatura!.id.isNotEmpty) {
+                touchedFaturaIds.add(t.fatura!.id);
               }
+              _accumulateBalanceRevert(t, addAccountDelta);
 
-              // Calculate new date based on offset from edited transaction
               final int offset = j - idxEdit;
-              final newDate = RecorrenciaService.calcularDataParcela(
-                dataBase: dataCompetencia,
-                tipoRecorrencia: finalPeriod,
-                frequencia: finalFreq,
-                stepIndex: offset,
+              final stepDates = await resolveStepDates(
+                baseInput,
+                finalPeriod,
+                finalFreq,
+                offset,
               );
 
               final int nextParcel = startParcel + j;
@@ -1331,28 +2131,27 @@ class FinancasController {
                   'descricao': newDesc,
                   'valor': valor,
                   'tipo': tipo,
-                  'dataCompetencia': newDate.toIso8601String(),
-                  'conta': contaId,
-                  'contaDestino': contaDestinoId,
-                  'consolidada': consolidada,
+                  'dataCompetencia': stepDates.dataCompetencia.toIso8601String(),
+                  'dataCompra': stepDates.dataCompra?.toIso8601String(),
+                  'conta': effectiveContaId,
+                  'contaDestino': effectiveContaDestinoId,
+                  'cartaoCredito': isCardFlow ? targetCartao?.id : null,
+                  'fatura': stepDates.faturaId,
+                  'consolidada': effectiveConsolidada,
                   'categoria': categoriaId,
                   'devedorContato': devedorContatoId,
                   'credorContato': credorContatoId,
                 },
               });
 
-              if (consolidada) {
-                if (tipo == 'despesa' && contaId != null) {
-                  addAccountDelta(contaId, -valor);
-                } else if (tipo == 'receita' && contaId != null) {
-                  addAccountDelta(contaId, valor);
-                } else if (tipo == 'transferencia' &&
-                    contaId != null &&
-                    contaDestinoId != null) {
-                  addAccountDelta(contaId, -valor);
-                  addAccountDelta(contaDestinoId, valor);
-                }
-              }
+              _accumulateBalanceApply(
+                tipo,
+                valor,
+                effectiveConsolidada,
+                effectiveContaId,
+                effectiveContaDestinoId,
+                addAccountDelta,
+              );
 
               for (final oldDiv in t.divisoes) {
                 ops.add({
@@ -1383,19 +2182,10 @@ class FinancasController {
             for (int j = neededTotalCount; j < existingCount; j++) {
               final t = allSeriesTrans[j];
               if (t.id == original.id) continue;
-
-              if (t.consolidada) {
-                if (t.tipo == 'despesa' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                } else if (t.tipo == 'receita' && t.conta != null) {
-                  addAccountDelta(t.conta!.id, -t.valor);
-                } else if (t.tipo == 'transferencia' &&
-                    t.conta != null &&
-                    t.contaDestino != null) {
-                  addAccountDelta(t.conta!.id, t.valor);
-                  addAccountDelta(t.contaDestino!.id, -t.valor);
-                }
+              if (t.fatura != null && t.fatura!.id.isNotEmpty) {
+                touchedFaturaIds.add(t.fatura!.id);
               }
+              _accumulateBalanceRevert(t, addAccountDelta);
 
               for (final oldDiv in t.divisoes) {
                 ops.add({
@@ -1417,11 +2207,11 @@ class FinancasController {
             // 3. Create missing transactions if series was expanded
             for (int j = existingCount; j < neededTotalCount; j++) {
               final int offset = j - idxEdit;
-              final newDate = RecorrenciaService.calcularDataParcela(
-                dataBase: dataCompetencia,
-                tipoRecorrencia: finalPeriod,
-                frequencia: finalFreq,
-                stepIndex: offset,
+              final stepDates = await resolveStepDates(
+                baseInput,
+                finalPeriod,
+                finalFreq,
+                offset,
               );
 
               final int nextParcel = startParcel + j;
@@ -1439,9 +2229,13 @@ class FinancasController {
                   'descricao': newDesc,
                   'valor': valor,
                   'tipo': tipo,
-                  'dataCompetencia': newDate.toIso8601String(),
-                  'conta': contaId,
-                  'contaDestino': contaDestinoId,
+                  'dataCompetencia': stepDates.dataCompetencia.toIso8601String(),
+                  if (stepDates.dataCompra != null)
+                    'dataCompra': stepDates.dataCompra!.toIso8601String(),
+                  'conta': effectiveContaId,
+                  'contaDestino': effectiveContaDestinoId,
+                  if (isCardFlow) 'cartaoCredito': targetCartao?.id,
+                  if (stepDates.faturaId != null) 'fatura': stepDates.faturaId,
                   'consolidada': false,
                   'categoria': categoriaId,
                   'recorrencia': original.recorrencia!.id,
@@ -1480,10 +2274,13 @@ class FinancasController {
           'descricao': newMainDesc,
           'valor': valor,
           'tipo': tipo,
-          'dataCompetencia': dataCompetencia.toIso8601String(),
-          'conta': contaId,
-          'contaDestino': contaDestinoId,
-          'consolidada': consolidada,
+          'dataCompetencia': effectiveDataCompetencia.toIso8601String(),
+          'dataCompra': effectiveDataCompra?.toIso8601String(),
+          'conta': effectiveContaId,
+          'contaDestino': effectiveContaDestinoId,
+          'cartaoCredito': isCardFlow ? targetCartao?.id : null,
+          'fatura': isCardFlow ? mainFatura?.id : null,
+          'consolidada': effectiveConsolidada,
           'categoria': categoriaId,
           'recorrencia': updatedRecId,
           'devedorContato': devedorContatoId,
@@ -1492,18 +2289,14 @@ class FinancasController {
       });
 
       // Apply new balance effects if consolidated
-      if (consolidada) {
-        if (tipo == 'despesa' && contaId != null) {
-          addAccountDelta(contaId, -valor);
-        } else if (tipo == 'receita' && contaId != null) {
-          addAccountDelta(contaId, valor);
-        } else if (tipo == 'transferencia' &&
-            contaId != null &&
-            contaDestinoId != null) {
-          addAccountDelta(contaId, -valor);
-          addAccountDelta(contaDestinoId, valor);
-        }
-      }
+      _accumulateBalanceApply(
+        tipo,
+        valor,
+        effectiveConsolidada,
+        effectiveContaId,
+        effectiveContaDestinoId,
+        addAccountDelta,
+      );
 
       // 4. Stage division rows (delete old and write new)
       for (final oldDiv in original.divisoes) {
@@ -1542,6 +2335,10 @@ class FinancasController {
         await repository.executeBatchOperations(ops);
       }
 
+      if (touchedFaturaIds.isNotEmpty) {
+        await _recalcularESalvarFaturas(touchedFaturaIds);
+      }
+
       await loadDocuments();
       return true;
     } catch (e) {
@@ -1552,14 +2349,16 @@ class FinancasController {
 
   Future<bool> batchUpdateTransactions({
     required List<String> transIds,
-    required String action, // 'consolidar' | 'dataCompetencia' | 'conta'
+    required String action, // 'consolidar' | 'dataCompetencia' | 'conta' | 'cartao'
     required dynamic newValue, // bool | DateTime | String
     required String
     recurrenceOption, // 'only_current' | 'current_and_future' | 'all'
   }) async {
     try {
+      final String user = await _resolveCurrentUserId();
       final List<Map<String, dynamic>> ops = [];
       final List<TransacaoModel> targetTransactions = [];
+      final Set<String> touchedFaturaIds = {};
 
       for (final id in transIds) {
         final matches = transacoesList.where((t) => t.id == id);
@@ -1598,6 +2397,13 @@ class FinancasController {
         }
       }
 
+      if (action == 'consolidar') {
+        targetTransactions.removeWhere((t) => t.isCartaoCredito);
+        if (targetTransactions.isEmpty) {
+          return true;
+        }
+      }
+
       final Map<String, double> accountDeltas = {};
       void addAccountDelta(String? id, double delta) {
         if (id == null || id.isEmpty) return;
@@ -1606,31 +2412,22 @@ class FinancasController {
 
       // Revert account balances for target transactions that are currently consolidated
       for (final t in targetTransactions) {
-        if (t.consolidada) {
-          if (t.tipo == 'despesa' && t.conta != null) {
-            addAccountDelta(t.conta!.id, t.valor);
-          } else if (t.tipo == 'receita' && t.conta != null) {
-            addAccountDelta(t.conta!.id, -t.valor);
-          } else if (t.tipo == 'transferencia' &&
-              t.conta != null &&
-              t.contaDestino != null) {
-            addAccountDelta(t.conta!.id, t.valor);
-            addAccountDelta(t.contaDestino!.id, -t.valor);
-          }
-        }
+        _accumulateBalanceRevert(t, addAccountDelta);
       }
 
       // Prepare updates
       for (final t in targetTransactions) {
         final Map<String, dynamic> updateData = {};
+        if (t.fatura != null && t.fatura!.id.isNotEmpty) {
+          touchedFaturaIds.add(t.fatura!.id);
+        }
 
         if (action == 'consolidar') {
           updateData['consolidada'] = newValue as bool;
         } else if (action == 'dataCompetencia') {
           final DateTime newDate = newValue as DateTime;
-          if (transIds.contains(t.id)) {
-            updateData['dataCompetencia'] = newDate.toIso8601String();
-          } else {
+          DateTime effectiveNewDate = newDate;
+          if (!transIds.contains(t.id)) {
             TransacaoModel? originalForT;
             for (final origId in transIds) {
               final matchesOrig = transacoesList.where((o) => o.id == origId);
@@ -1653,16 +2450,73 @@ class FinancasController {
             }
 
             if (originalForT != null) {
-              final delta = newDate.difference(originalForT.dataCompetencia);
-              updateData['dataCompetencia'] = t.dataCompetencia
-                  .add(delta)
-                  .toIso8601String();
-            } else {
-              updateData['dataCompetencia'] = newDate.toIso8601String();
+              final DateTime origRef = originalForT.isCartaoCredito
+                  ? (originalForT.dataCompra ?? originalForT.dataCompetencia)
+                  : originalForT.dataCompetencia;
+              final DateTime tRef = t.isCartaoCredito
+                  ? (t.dataCompra ?? t.dataCompetencia)
+                  : t.dataCompetencia;
+              final delta = newDate.difference(origRef);
+              effectiveNewDate = tRef.add(delta);
             }
+          }
+
+          if (t.isCartaoCredito && t.cartaoCredito != null) {
+            final cartao =
+                await _findCartaoById(t.cartaoCredito!.id, user) ??
+                t.cartaoCredito!;
+            final ciclo = CartaoFaturaService.determinarCompetenciaParaCompra(
+              cartao: cartao,
+              dataCompra: effectiveNewDate,
+            );
+            final targetFatura = await obterOuCriarFatura(
+              cartao: cartao,
+              ano: ciclo.ano,
+              mes: ciclo.mes,
+            );
+            updateData['dataCompra'] = effectiveNewDate.toIso8601String();
+            if (targetFatura != null) {
+              touchedFaturaIds.add(targetFatura.id);
+              updateData['fatura'] = targetFatura.id;
+              updateData['dataCompetencia'] = targetFatura.dataVencimento
+                  .toIso8601String();
+            }
+          } else {
+            updateData['dataCompetencia'] = effectiveNewDate.toIso8601String();
           }
         } else if (action == 'conta') {
           updateData['conta'] = newValue as String;
+          if (t.isCartaoCredito) {
+            updateData['cartaoCredito'] = null;
+            updateData['fatura'] = null;
+            updateData['dataCompra'] = null;
+          }
+        } else if (action == 'cartao') {
+          final String targetCartaoId = newValue as String;
+          final cartao = await _findCartaoById(targetCartaoId, user);
+          final DateTime compraDate = t.dataCompra ?? t.dataCompetencia;
+          updateData['cartaoCredito'] = targetCartaoId;
+          updateData['conta'] = null;
+          updateData['contaDestino'] = null;
+          updateData['consolidada'] = false;
+          updateData['dataCompra'] = compraDate.toIso8601String();
+          if (cartao != null) {
+            final ciclo = CartaoFaturaService.determinarCompetenciaParaCompra(
+              cartao: cartao,
+              dataCompra: compraDate,
+            );
+            final targetFatura = await obterOuCriarFatura(
+              cartao: cartao,
+              ano: ciclo.ano,
+              mes: ciclo.mes,
+            );
+            if (targetFatura != null) {
+              touchedFaturaIds.add(targetFatura.id);
+              updateData['fatura'] = targetFatura.id;
+              updateData['dataCompetencia'] = targetFatura.dataVencimento
+                  .toIso8601String();
+            }
+          }
         }
 
         ops.add({
@@ -1677,21 +2531,20 @@ class FinancasController {
             ? (updateData['consolidada'] as bool)
             : t.consolidada;
         final String? nextContaId = updateData.containsKey('conta')
-            ? (updateData['conta'] as String)
+            ? (updateData['conta'] as String?)
             : t.conta?.id;
+        final String? nextContaDestId = updateData.containsKey('contaDestino')
+            ? (updateData['contaDestino'] as String?)
+            : t.contaDestino?.id;
 
-        if (nextConsolidada) {
-          if (t.tipo == 'despesa' && nextContaId != null) {
-            addAccountDelta(nextContaId, -t.valor);
-          } else if (t.tipo == 'receita' && nextContaId != null) {
-            addAccountDelta(nextContaId, t.valor);
-          } else if (t.tipo == 'transferencia' &&
-              nextContaId != null &&
-              t.contaDestino?.id != null) {
-            addAccountDelta(nextContaId, -t.valor);
-            addAccountDelta(t.contaDestino!.id, t.valor);
-          }
-        }
+        _accumulateBalanceApply(
+          t.tipo,
+          t.valor,
+          nextConsolidada,
+          nextContaId,
+          nextContaDestId,
+          addAccountDelta,
+        );
       }
 
       for (final entry in accountDeltas.entries) {
@@ -1702,6 +2555,10 @@ class FinancasController {
 
       if (ops.isNotEmpty) {
         await repository.executeBatchOperations(ops);
+      }
+
+      if (touchedFaturaIds.isNotEmpty) {
+        await _recalcularESalvarFaturas(touchedFaturaIds);
       }
 
       await loadDocuments();
@@ -1757,12 +2614,16 @@ class FinancasController {
 
       final List<Map<String, dynamic>> ops = [];
       final Map<String, double> accountDeltas = {};
+      final Set<String> touchedFaturaIds = {};
       void addAccountDelta(String? id, double delta) {
         if (id == null || id.isEmpty) return;
         accountDeltas[id] = (accountDeltas[id] ?? 0.0) + delta;
       }
 
       for (final t in toDelete) {
+        if (t.fatura != null && t.fatura!.id.isNotEmpty) {
+          touchedFaturaIds.add(t.fatura!.id);
+        }
         // Stage delete all division records
         for (final div in t.divisoes) {
           ops.add({
@@ -1774,18 +2635,7 @@ class FinancasController {
         }
 
         // Accumulate balance back if it was consolidated
-        if (t.consolidada) {
-          if (t.tipo == 'despesa' && t.conta != null) {
-            addAccountDelta(t.conta!.id, t.valor);
-          } else if (t.tipo == 'receita' && t.conta != null) {
-            addAccountDelta(t.conta!.id, -t.valor);
-          } else if (t.tipo == 'transferencia' &&
-              t.conta != null &&
-              t.contaDestino != null) {
-            addAccountDelta(t.conta!.id, t.valor);
-            addAccountDelta(t.contaDestino!.id, -t.valor);
-          }
-        }
+        _accumulateBalanceRevert(t, addAccountDelta);
 
         // Stage the transaction itself
         ops.add({
@@ -1842,6 +2692,10 @@ class FinancasController {
 
       if (ops.isNotEmpty) {
         await repository.executeBatchOperations(ops);
+      }
+
+      if (touchedFaturaIds.isNotEmpty) {
+        await _recalcularESalvarFaturas(touchedFaturaIds);
       }
 
       await loadDocuments();
