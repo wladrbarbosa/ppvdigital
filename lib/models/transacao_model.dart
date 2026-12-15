@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
 import 'package:ppvdigital/models/enums.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
 
 class TransacaoModel {
@@ -17,6 +19,9 @@ class TransacaoModel {
     required this.dataCompetencia,
     this.contaDestino,
     this.conta,
+    this.cartaoCredito,
+    this.fatura,
+    this.dataCompra,
     required this.consolidada,
     this.categoria,
     this.recorrencia,
@@ -91,6 +96,43 @@ class TransacaoModel {
       );
     }
 
+    CartaoCreditoModel? parsedCartaoCredito;
+    final dynamic rawCartao = map['cartaoCredito'];
+    if (rawCartao is Map) {
+      parsedCartaoCredito = CartaoCreditoModel.fromMap(
+        Map<String, dynamic>.from(rawCartao),
+      );
+    } else if (rawCartao is String && rawCartao.isNotEmpty) {
+      parsedCartaoCredito = CartaoCreditoModel(
+        id: rawCartao,
+        userId: '',
+        nome: '',
+      );
+    }
+
+    FaturaModel? parsedFatura;
+    final dynamic rawFatura = map['fatura'];
+    if (rawFatura is Map) {
+      parsedFatura = FaturaModel.fromMap(Map<String, dynamic>.from(rawFatura));
+    } else if (rawFatura is String && rawFatura.isNotEmpty) {
+      final now = DateTime.now();
+      parsedFatura = FaturaModel(
+        id: rawFatura,
+        userId: '',
+        cartaoId: parsedCartaoCredito?.id ?? '',
+        ano: now.year,
+        mes: now.month,
+        dataFechamento: now,
+        dataVencimento: now,
+      );
+    }
+
+    DateTime? parsedDataCompra;
+    final String? rawDataCompra = map['dataCompra'] as String?;
+    if (rawDataCompra != null && rawDataCompra.trim().isNotEmpty) {
+      parsedDataCompra = parseDateCompetencia(rawDataCompra);
+    }
+
     return TransacaoModel(
       id: map[r'$id'] as String? ?? map['id'] as String? ?? '',
       descricao: map['descricao'] as String? ?? '',
@@ -101,6 +143,9 @@ class TransacaoModel {
       ),
       contaDestino: parsedContaDestino,
       conta: parsedConta,
+      cartaoCredito: parsedCartaoCredito,
+      fatura: parsedFatura,
+      dataCompra: parsedDataCompra,
       consolidada: map['consolidada'] as bool? ?? false,
       categoria: parsedCategoria,
       recorrencia: parsedRecorrencia,
@@ -115,6 +160,10 @@ class TransacaoModel {
 
   TipoTransacao get tipoEnum => TipoTransacao.fromString(tipo);
 
+  bool get isPagamentoFatura => tipo == TipoTransacao.pagamentoFatura.value;
+
+  bool get isCartaoCredito => cartaoCredito != null && !isPagamentoFatura;
+
   static DateTime parseDateCompetencia(String raw) {
     if (raw.length >= 10) {
       final datePart = raw.substring(0, 10);
@@ -127,10 +176,13 @@ class TransacaoModel {
   final String id;
   final String descricao;
   final double valor;
-  final String tipo; // despesa, receita, transferencia
+  final String tipo; // despesa, receita, transferencia, pagamento_fatura
   final DateTime dataCompetencia;
   final ContaModel? contaDestino;
   final ContaModel? conta;
+  final CartaoCreditoModel? cartaoCredito;
+  final FaturaModel? fatura;
+  final DateTime? dataCompra;
   final bool consolidada;
   final CategoriaTransacaoModel? categoria;
   final TransacaoRecorrenciaModel? recorrencia;
@@ -146,6 +198,9 @@ class TransacaoModel {
     DateTime? dataCompetencia,
     ContaModel? contaDestino,
     ContaModel? conta,
+    CartaoCreditoModel? cartaoCredito,
+    FaturaModel? fatura,
+    DateTime? dataCompra,
     bool? consolidada,
     CategoriaTransacaoModel? categoria,
     TransacaoRecorrenciaModel? recorrencia,
@@ -161,6 +216,9 @@ class TransacaoModel {
       dataCompetencia: dataCompetencia ?? this.dataCompetencia,
       contaDestino: contaDestino ?? this.contaDestino,
       conta: conta ?? this.conta,
+      cartaoCredito: cartaoCredito ?? this.cartaoCredito,
+      fatura: fatura ?? this.fatura,
+      dataCompra: dataCompra ?? this.dataCompra,
       consolidada: consolidada ?? this.consolidada,
       categoria: categoria ?? this.categoria,
       recorrencia: recorrencia ?? this.recorrencia,
@@ -176,8 +234,11 @@ class TransacaoModel {
       'valor': valor,
       'tipo': tipo,
       'dataCompetencia': dataCompetencia.toIso8601String(),
+      'dataCompra': dataCompra?.toIso8601String(),
       'contaDestino': contaDestino?.id,
       'conta': conta?.id,
+      'cartaoCredito': cartaoCredito?.id,
+      'fatura': fatura?.id,
       'consolidada': consolidada,
       'categoria': categoria?.id,
       'recorrencia': recorrencia?.id,
@@ -190,7 +251,7 @@ class TransacaoModel {
 
   @override
   String toString() {
-    return 'TransacaoModel(id: $id, descricao: $descricao, valor: $valor, tipo: $tipo, dataCompetencia: $dataCompetencia, contaDestino: $contaDestino, conta: $conta, consolidada: $consolidada, categoria: $categoria, recorrencia: $recorrencia, divisoes: $divisoes, devedorContato: $devedorContato, credorContato: $credorContato)';
+    return 'TransacaoModel(id: $id, descricao: $descricao, valor: $valor, tipo: $tipo, dataCompetencia: $dataCompetencia, dataCompra: $dataCompra, contaDestino: $contaDestino, conta: $conta, cartaoCredito: $cartaoCredito, fatura: $fatura, consolidada: $consolidada, categoria: $categoria, recorrencia: $recorrencia, divisoes: $divisoes, devedorContato: $devedorContato, credorContato: $credorContato)';
   }
 
   @override
@@ -201,8 +262,11 @@ class TransacaoModel {
         other.valor == valor &&
         other.tipo == tipo &&
         other.dataCompetencia == dataCompetencia &&
+        other.dataCompra == dataCompra &&
         other.contaDestino == contaDestino &&
         other.conta == conta &&
+        other.cartaoCredito == cartaoCredito &&
+        other.fatura == fatura &&
         other.consolidada == consolidada &&
         other.categoria == categoria &&
         other.recorrencia == recorrencia &&
@@ -218,8 +282,11 @@ class TransacaoModel {
         valor.hashCode ^
         tipo.hashCode ^
         dataCompetencia.hashCode ^
+        dataCompra.hashCode ^
         contaDestino.hashCode ^
         conta.hashCode ^
+        cartaoCredito.hashCode ^
+        fatura.hashCode ^
         consolidada.hashCode ^
         categoria.hashCode ^
         recorrencia.hashCode ^

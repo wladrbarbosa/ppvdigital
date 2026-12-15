@@ -4,7 +4,8 @@ library;
 enum TipoTransacao {
   despesa('despesa', 'Despesa'),
   receita('receita', 'Receita'),
-  transferencia('transferencia', 'Transferência');
+  transferencia('transferencia', 'Transferência'),
+  pagamentoFatura('pagamento_fatura', 'Pagamento de Fatura');
 
   TipoTransacao(this.value, this.label);
   final String value;
@@ -22,6 +23,53 @@ enum TipoTransacao {
   bool get isDespesa => this == TipoTransacao.despesa;
   bool get isReceita => this == TipoTransacao.receita;
   bool get isTransferencia => this == TipoTransacao.transferencia;
+  bool get isPagamentoFatura => this == TipoTransacao.pagamentoFatura;
+}
+
+enum ModoFechamentoCartao {
+  diasAntes('dias_antes', 'Dias antes do vencimento'),
+  diaFixo('dia_fixo', 'Dia fixo do mês');
+
+  ModoFechamentoCartao(this.value, this.label);
+  final String value;
+  final String label;
+
+  static ModoFechamentoCartao fromString(String? val) {
+    if (val == null) return ModoFechamentoCartao.diasAntes;
+    final normalized = val.trim().toLowerCase();
+    for (final m in ModoFechamentoCartao.values) {
+      if (m.value == normalized) return m;
+    }
+    return ModoFechamentoCartao.diasAntes;
+  }
+
+  bool get isDiasAntes => this == ModoFechamentoCartao.diasAntes;
+  bool get isDiaFixo => this == ModoFechamentoCartao.diaFixo;
+}
+
+enum StatusFatura {
+  aberta('aberta', 'Aberta'),
+  fechada('fechada', 'Fechada'),
+  parcial('parcial', 'Parcial'),
+  paga('paga', 'Paga');
+
+  StatusFatura(this.value, this.label);
+  final String value;
+  final String label;
+
+  static StatusFatura fromString(String? val) {
+    if (val == null) return StatusFatura.aberta;
+    final normalized = val.trim().toLowerCase();
+    for (final s in StatusFatura.values) {
+      if (s.value == normalized) return s;
+    }
+    return StatusFatura.aberta;
+  }
+
+  bool get isAberta => this == StatusFatura.aberta;
+  bool get isFechada => this == StatusFatura.fechada;
+  bool get isParcial => this == StatusFatura.parcial;
+  bool get isPaga => this == StatusFatura.paga;
 }
 
 enum TipoItem {
