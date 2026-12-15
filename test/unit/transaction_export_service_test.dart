@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:ppvdigital/app/capacitacao/financas/services/transaction_export_service.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
+import 'package:ppvdigital/models/enums.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 
 void main() {
@@ -232,6 +235,107 @@ void main() {
 
       expect(path, isNotNull);
       expect(path, contains('test_export.csv'));
+    });
+  });
+
+  group('TransactionExportService - Cartões de Crédito e Faturas', () {
+    final sampleCard = CartaoCreditoModel(
+      id: 'card-1',
+      userId: 'u1',
+      nome: 'Nubank UV',
+    );
+    final sampleFatura = FaturaModel(
+      id: 'fat-1',
+      userId: 'u1',
+      cartaoId: 'card-1',
+      ano: 2026,
+      mes: 12,
+      dataFechamento: DateTime(2026, 12, 3),
+      dataVencimento: DateTime(2026, 12, 10),
+      status: StatusFatura.parcial.value,
+      valorTotal: 420.0,
+      valorPago: 120.0,
+    );
+    final txCard = TransacaoModel(
+      id: 'tx-card-1',
+      descricao: 'Supermercado Crédito',
+      valor: 420.0,
+      tipo: 'despesa',
+      dataCompetencia: DateTime(2026, 12, 10),
+      dataCompra: DateTime(2026, 12, 2),
+      cartaoCredito: sampleCard,
+      fatura: sampleFatura,
+      categoria: sampleCategoria,
+      consolidada: false,
+      divisoes: [],
+    );
+    final txPagamento = TransacaoModel(
+      id: 'tx-pag-1',
+      descricao: 'Pagamento Fatura Nubank UV',
+      valor: 120.0,
+      tipo: TipoTransacao.pagamentoFatura.value,
+      dataCompetencia: DateTime(2026, 12, 10),
+      conta: sampleConta,
+      cartaoCredito: sampleCard,
+      fatura: sampleFatura,
+      consolidada: true,
+      divisoes: [],
+    );
+
+    test('formatWhatsApp inclui cartão, fatura e data da compra sem afetar transações normais', () {
+      final grouped = TransactionExportService.formatWhatsApp(
+        transactions: [t1, txCard, txPagamento],
+        groupByDateWithBalance: true,
+        currentMonth: DateTime(2026, 12),
+      );
+
+      expect(grouped, contains('💳 Supermercado Crédito'));
+      expect(grouped, contains('[Nubank UV • Fatura 2026-12 • Compra 02/12/2026]'));
+      expect(grouped, contains('💳 Pagamento Fatura Nubank UV'));
+      expect(grouped, contains('• 🔴 Supermercado: R\$ 250,50'));
+
+      final linear = TransactionExportService.formatWhatsApp(
+        transactions: [txCard],
+        groupByDateWithBalance: false,
+        currentMonth: DateTime(2026, 12),
+      );
+
+      expect(linear, contains('Supermercado Crédito'));
+      expect(linear, contains('[Nubank UV • Fatura 2026-12 • Compra 02/12/2026]'));
+    });
+
+    test('formatCsv inclui cartão, fatura, dataCompra, status da fatura e pagamento_fatura', () {
+      final csv = TransactionExportService.formatCsv(
+        transactions: [txCard, txPagamento],
+        groupByDateWithBalance: true,
+        currentMonth: DateTime(2026, 12),
+      );
+
+      expect(
+        csv,
+        contains(
+          '10/12/2026;Supermercado Crédito (Compra 02/12/2026);Alimentação;Nubank UV (Fatura 2026-12);Despesa;Fatura Parcial;-420,00;',
+        ),
+      );
+      expect(
+        csv,
+        contains(
+          '10/12/2026;Pagamento Fatura Nubank UV;;Nubank;Pagamento de Fatura;Consolidada;-120,00;',
+        ),
+      );
+      expect(csv, contains('TOTAL DESPESAS;;;;;;-420,00;'));
+
+      final csvLinear = TransactionExportService.formatCsv(
+        transactions: [txCard],
+        groupByDateWithBalance: false,
+        currentMonth: DateTime(2026, 12),
+      );
+      expect(
+        csvLinear,
+        contains(
+          '10/12/2026;Supermercado Crédito (Compra 02/12/2026);Alimentação;Nubank UV (Fatura 2026-12);Despesa;Fatura Parcial;-420,00',
+        ),
+      );
     });
   });
 }

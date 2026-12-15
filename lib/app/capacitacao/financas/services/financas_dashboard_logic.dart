@@ -4,6 +4,8 @@ import 'package:ppvdigital/app/capacitacao/financas/services/recorrencia_service
 import 'package:ppvdigital/design_system/app_colors.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
+import 'package:ppvdigital/models/enums.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/util.dart';
 
@@ -531,21 +533,62 @@ abstract final class FinancasDashboardLogic {
     return t.valor * (userPeso / totalPeso);
   }
 
-  /// Verifica se a transação pertence às contas selecionadas.
+  /// Verifica se a transação pertence às contas ou cartões selecionados.
   static bool matchesSelectedContas(
     TransacaoModel t,
-    Set<String> selectedContaIds,
-  ) {
-    if (selectedContaIds.isEmpty) return true;
-    if (t.tipo == 'transferencia') {
-      final bool origemSel =
-          t.conta != null && selectedContaIds.contains(t.conta!.id);
-      final bool destinoSel =
-          t.contaDestino != null &&
-          selectedContaIds.contains(t.contaDestino!.id);
-      return origemSel || destinoSel;
+    Set<String> selectedContaIds, {
+    Set<String> selectedCartaoIds = const {},
+  }) {
+    if (selectedContaIds.isEmpty && selectedCartaoIds.isEmpty) return true;
+
+    bool contaMatch = false;
+    if (selectedContaIds.isNotEmpty) {
+      if (t.tipo == 'transferencia') {
+        final bool origemSel =
+            t.conta != null && selectedContaIds.contains(t.conta!.id);
+        final bool destinoSel =
+            t.contaDestino != null &&
+            selectedContaIds.contains(t.contaDestino!.id);
+        contaMatch = origemSel || destinoSel;
+      } else {
+        contaMatch = t.conta != null && selectedContaIds.contains(t.conta!.id);
+      }
     }
-    return t.conta != null && selectedContaIds.contains(t.conta!.id);
+
+    bool cartaoMatch = false;
+    if (selectedCartaoIds.isNotEmpty) {
+      cartaoMatch =
+          t.isCartaoCredito && selectedCartaoIds.contains(t.cartaoCredito!.id);
+    }
+
+    return contaMatch || cartaoMatch;
+  }
+
+  static FaturaModel? _resolveFatura(
+    TransacaoModel t,
+    Map<String, FaturaModel> faturasById,
+  ) {
+    final ref = t.fatura;
+    if (ref == null) return null;
+    return faturasById[ref.id] ?? ref;
+  }
+
+  static double _cardPaidFraction(
+    TransacaoModel t,
+    Map<String, FaturaModel> faturasById,
+  ) {
+    final fatura = _resolveFatura(t, faturasById);
+    if (fatura == null) return 0.0;
+    switch (fatura.statusEnum) {
+      case StatusFatura.paga:
+        return 1.0;
+      case StatusFatura.parcial:
+        if (fatura.valorTotal <= 0) return 0.0;
+        return (fatura.valorPago / fatura.valorTotal).clamp(0.0, 1.0);
+      case StatusFatura.aberta:
+      case StatusFatura.fechada:
+        return 0.0;
+    }
   }
 
   static double _impactoTransacao(
@@ -563,6 +606,13 @@ abstract final class FinancasDashboardLogic {
     );
     if (t.tipo == 'receita') return val;
     if (t.tipo == 'despesa') return -val;
+    if (t.isPagamentoFatura) {
+      if (minhaCotaOnly || selectedContaIds.isEmpty) return 0.0;
+      if (t.conta != null && selectedContaIds.contains(t.conta!.id)) {
+        return -val;
+      }
+      return 0.0;
+    }
     if (t.tipo == 'transferencia') {
       if (minhaCotaOnly || selectedContaIds.isEmpty) return 0.0;
       final bool origemSel =
@@ -580,8 +630,15 @@ abstract final class FinancasDashboardLogic {
     TransacaoModel t, {
     required bool minhaCotaOnly,
     required Set<String> selectedContaIds,
+    Set<String> selectedCartaoIds = const {},
   }) {
-    if (!matchesSelectedContas(t, selectedContaIds)) return false;
+    if (!matchesSelectedContas(
+      t,
+      selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
+    )) {
+      return false;
+    }
     if (minhaCotaOnly && isReembolsoTerceiro(t)) return false;
     return true;
   }
@@ -596,6 +653,8 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
+    Map<String, FaturaModel> faturasById = const {},
     int evolutionMonths = 6,
     int horizonMonths = 6,
     int spendingWindowMonths = 1,
@@ -616,6 +675,8 @@ abstract final class FinancasDashboardLogic {
       minhaCotaOnly: minhaCotaOnly,
       incluirPrevistas: incluirPrevistas,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
+      faturasById: faturasById,
     );
 
     final dailyBalance = computeDailyBalanceCurve(
@@ -627,6 +688,7 @@ abstract final class FinancasDashboardLogic {
       minhaCotaOnly: minhaCotaOnly,
       incluirPrevistas: incluirPrevistas,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
       referenceToday: today,
     );
 
@@ -638,6 +700,8 @@ abstract final class FinancasDashboardLogic {
       minhaCotaOnly: minhaCotaOnly,
       incluirPrevistas: incluirPrevistas,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
+      faturasById: faturasById,
     );
 
     final budgetRigidity = computeBudgetRigidity(
@@ -648,6 +712,8 @@ abstract final class FinancasDashboardLogic {
       minhaCotaOnly: minhaCotaOnly,
       incluirPrevistas: incluirPrevistas,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
+      faturasById: faturasById,
     );
 
     final monthlyEvolution = computeMonthlyEvolution(
@@ -658,6 +724,8 @@ abstract final class FinancasDashboardLogic {
       minhaCotaOnly: minhaCotaOnly,
       incluirPrevistas: incluirPrevistas,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
+      faturasById: faturasById,
       monthsCount: evolutionMonths,
     );
 
@@ -668,6 +736,7 @@ abstract final class FinancasDashboardLogic {
       contatosById: contatosById,
       minhaCotaOnly: minhaCotaOnly,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
       horizonMonths: horizonMonths,
     );
 
@@ -679,6 +748,8 @@ abstract final class FinancasDashboardLogic {
       minhaCotaOnly: minhaCotaOnly,
       incluirPrevistas: incluirPrevistas,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
+      faturasById: faturasById,
       windowMonths: spendingWindowMonths,
     );
 
@@ -694,6 +765,7 @@ abstract final class FinancasDashboardLogic {
       contatos: contatos,
       selectedMonth: month,
       selectedContaIds: selectedContaIds,
+      selectedCartaoIds: selectedCartaoIds,
       resultadoProjetadoMes: thermometer.resultadoProjetado,
       allOpenMode: contactsAllOpen,
     );
@@ -732,6 +804,8 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
+    Map<String, FaturaModel> faturasById = const {},
   }) {
     double recEfet = 0.0;
     double recPrev = 0.0;
@@ -747,10 +821,11 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
-      if (!incluirPrevistas && !t.consolidada) continue;
+      if (!incluirPrevistas && !t.isCartaoCredito && !t.consolidada) continue;
 
       final double val = effectiveValor(
         t,
@@ -759,7 +834,13 @@ abstract final class FinancasDashboardLogic {
         contatosById: contatosById,
       );
 
-      if (t.tipo == 'receita') {
+      if (t.isCartaoCredito && t.tipo == 'despesa') {
+        final double ratio = _cardPaidFraction(t, faturasById);
+        despEfet += val * ratio;
+        if (incluirPrevistas) {
+          despPrev += val * (1.0 - ratio);
+        }
+      } else if (t.tipo == 'receita') {
         if (t.consolidada) {
           recEfet += val;
         } else {
@@ -770,6 +851,23 @@ abstract final class FinancasDashboardLogic {
           despEfet += val;
         } else {
           despPrev += val;
+        }
+      } else if (t.isPagamentoFatura &&
+          !minhaCotaOnly &&
+          selectedContaIds.isNotEmpty) {
+        final double impacto = _impactoTransacao(
+          t,
+          minhaCotaOnly: minhaCotaOnly,
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          selectedContaIds: selectedContaIds,
+        );
+        if (impacto < 0) {
+          if (t.consolidada) {
+            despEfet += -impacto;
+          } else {
+            despPrev += -impacto;
+          }
         }
       } else if (t.tipo == 'transferencia' &&
           !minhaCotaOnly &&
@@ -815,6 +913,7 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
     DateTime? referenceToday,
   }) {
     final DateTime month = _monthStart(selectedMonth);
@@ -827,7 +926,10 @@ abstract final class FinancasDashboardLogic {
         ? contas
         : contas.where((c) => selectedContaIds.contains(c.id)).toList();
 
-    final bool isShareOnlyFlow = minhaCotaOnly || filteredContas.isEmpty;
+    final bool isShareOnlyFlow =
+        minhaCotaOnly ||
+        filteredContas.isEmpty ||
+        (selectedCartaoIds.isNotEmpty && selectedContaIds.isEmpty);
 
     double saldoInicialMes = 0.0;
     if (!isShareOnlyFlow) {
@@ -840,7 +942,13 @@ abstract final class FinancasDashboardLogic {
       final bool isFutureMonth = firstDayOfMonth.isAfter(firstDayOfTodayMonth);
 
       for (final t in allTransactions) {
-        if (!matchesSelectedContas(t, selectedContaIds)) continue;
+        if (!matchesSelectedContas(
+          t,
+          selectedContaIds,
+          selectedCartaoIds: selectedCartaoIds,
+        )) {
+          continue;
+        }
         final DateTime txDay = _dayOnly(t.dataCompetencia);
         final double impacto = _impactoTransacao(
           t,
@@ -875,6 +983,7 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
@@ -952,6 +1061,8 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
+    Map<String, FaturaModel> faturasById = const {},
   }) {
     final DateTime month = _monthStart(selectedMonth);
     final DateTime m1 = DateTime(month.year, month.month - 1);
@@ -967,33 +1078,52 @@ abstract final class FinancasDashboardLogic {
 
     for (final t in allTransactions) {
       if (t.tipo != 'despesa') continue;
-      if (!incluirPrevistas && !t.consolidada) continue;
-      if (!matchesSelectedContas(t, selectedContaIds)) continue;
+      if (!matchesSelectedContas(
+        t,
+        selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
+      )) {
+        continue;
+      }
+
+      double cardScale = 1.0;
+      if (!incluirPrevistas) {
+        if (t.isCartaoCredito) {
+          cardScale = _cardPaidFraction(t, faturasById);
+          if (cardScale <= 0) continue;
+        } else if (!t.consolidada) {
+          continue;
+        }
+      }
 
       final bool isSelectedMonth =
           t.dataCompetencia.year == month.year &&
           t.dataCompetencia.month == month.month;
 
       if (isSelectedMonth) {
-        totalBruto += t.valor;
+        totalBruto += t.valor * cardScale;
         if (!isReembolsoTerceiro(t)) {
-          totalMinhaCota += effectiveValor(
-            t,
-            minhaCotaOnly: true,
-            activeUserId: activeUserId,
-            contatosById: contatosById,
-          );
+          totalMinhaCota +=
+              effectiveValor(
+                t,
+                minhaCotaOnly: true,
+                activeUserId: activeUserId,
+                contatosById: contatosById,
+              ) *
+              cardScale;
         }
       }
 
       if (minhaCotaOnly && isReembolsoTerceiro(t)) continue;
 
-      final double val = effectiveValor(
-        t,
-        minhaCotaOnly: minhaCotaOnly,
-        activeUserId: activeUserId,
-        contatosById: contatosById,
-      );
+      final double val =
+          effectiveValor(
+            t,
+            minhaCotaOnly: minhaCotaOnly,
+            activeUserId: activeUserId,
+            contatosById: contatosById,
+          ) *
+          cardScale;
       if (val <= 0) continue;
 
       final String catId = t.categoria?.id ?? '__sem_categoria__';
@@ -1083,6 +1213,8 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
+    Map<String, FaturaModel> faturasById = const {},
   }) {
     double valorFixo = 0.0;
     int countFixo = 0;
@@ -1101,17 +1233,29 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
-      if (!incluirPrevistas && !t.consolidada) continue;
 
-      final double val = effectiveValor(
-        t,
-        minhaCotaOnly: minhaCotaOnly,
-        activeUserId: activeUserId,
-        contatosById: contatosById,
-      );
+      double cardScale = 1.0;
+      if (!incluirPrevistas) {
+        if (t.isCartaoCredito) {
+          cardScale = _cardPaidFraction(t, faturasById);
+          if (cardScale <= 0) continue;
+        } else if (!t.consolidada) {
+          continue;
+        }
+      }
+
+      final double val =
+          effectiveValor(
+            t,
+            minhaCotaOnly: minhaCotaOnly,
+            activeUserId: activeUserId,
+            contatosById: contatosById,
+          ) *
+          cardScale;
 
       if (t.tipo == 'receita') {
         totalReceitas += val;
@@ -1165,6 +1309,8 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
+    Map<String, FaturaModel> faturasById = const {},
     int monthsCount = 6,
   }) {
     final int count = monthsCount.clamp(1, 24);
@@ -1183,21 +1329,33 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
-      if (!incluirPrevistas && !t.consolidada) continue;
+
+      double cardScale = 1.0;
+      if (!incluirPrevistas) {
+        if (t.isCartaoCredito) {
+          cardScale = _cardPaidFraction(t, faturasById);
+          if (cardScale <= 0) continue;
+        } else if (!t.consolidada) {
+          continue;
+        }
+      }
 
       final DateTime txMonth = _monthStart(t.dataCompetencia);
       final current = buckets[txMonth];
       if (current == null) continue;
 
-      final double val = effectiveValor(
-        t,
-        minhaCotaOnly: minhaCotaOnly,
-        activeUserId: activeUserId,
-        contatosById: contatosById,
-      );
+      final double val =
+          effectiveValor(
+            t,
+            minhaCotaOnly: minhaCotaOnly,
+            activeUserId: activeUserId,
+            contatosById: contatosById,
+          ) *
+          cardScale;
       if (t.tipo == 'receita') {
         buckets[txMonth] = (rec: current.rec + val, desp: current.desp);
       } else {
@@ -1262,6 +1420,7 @@ abstract final class FinancasDashboardLogic {
     required Map<String, ContatoModel> contatosById,
     bool minhaCotaOnly = false,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
     int horizonMonths = 6,
   }) {
     final int count = horizonMonths.clamp(1, 24);
@@ -1331,6 +1490,7 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
@@ -1379,6 +1539,7 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
@@ -1518,6 +1679,8 @@ abstract final class FinancasDashboardLogic {
     bool minhaCotaOnly = false,
     bool incluirPrevistas = true,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
+    Map<String, FaturaModel> faturasById = const {},
     int windowMonths = 1,
   }) {
     final int window = windowMonths == 3 ? 3 : 1;
@@ -1537,20 +1700,32 @@ abstract final class FinancasDashboardLogic {
         t,
         minhaCotaOnly: minhaCotaOnly,
         selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
       )) {
         continue;
       }
-      if (!incluirPrevistas && !t.consolidada) continue;
+
+      double cardScale = 1.0;
+      if (!incluirPrevistas) {
+        if (t.isCartaoCredito) {
+          cardScale = _cardPaidFraction(t, faturasById);
+          if (cardScale <= 0) continue;
+        } else if (!t.consolidada) {
+          continue;
+        }
+      }
 
       final DateTime txMonth = _monthStart(t.dataCompetencia);
       if (txMonth.isBefore(minMonth) || txMonth.isAfter(target)) continue;
 
-      final double val = effectiveValor(
-        t,
-        minhaCotaOnly: minhaCotaOnly,
-        activeUserId: activeUserId,
-        contatosById: contatosById,
-      );
+      final double val =
+          effectiveValor(
+            t,
+            minhaCotaOnly: minhaCotaOnly,
+            activeUserId: activeUserId,
+            contatosById: contatosById,
+          ) *
+          cardScale;
       if (val <= 0) continue;
 
       totalVariavel += val;
@@ -1646,7 +1821,8 @@ abstract final class FinancasDashboardLogic {
           pendingDeltaByConta[t.conta!.id] =
               pendingDeltaByConta[t.conta!.id]! + t.valor;
         }
-      } else if (t.tipo == 'despesa' && t.conta != null) {
+      } else if ((t.tipo == 'despesa' || t.isPagamentoFatura) &&
+          t.conta != null) {
         if (pendingDeltaByConta.containsKey(t.conta!.id)) {
           pendingDeltaByConta[t.conta!.id] =
               pendingDeltaByConta[t.conta!.id]! - t.valor;
@@ -1705,6 +1881,7 @@ abstract final class FinancasDashboardLogic {
     required List<ContatoModel> contatos,
     required DateTime selectedMonth,
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
     double resultadoProjetadoMes = 0.0,
     bool allOpenMode = true,
   }) {
@@ -1714,7 +1891,13 @@ abstract final class FinancasDashboardLogic {
     for (final t in allTransactions) {
       if (t.consolidada) continue;
       if (t.devedorContato == null && t.credorContato == null) continue;
-      if (!matchesSelectedContas(t, selectedContaIds)) continue;
+      if (!matchesSelectedContas(
+        t,
+        selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
+      )) {
+        continue;
+      }
 
       final bool isSelectedMonth =
           t.dataCompetencia.year == selectedMonth.year &&

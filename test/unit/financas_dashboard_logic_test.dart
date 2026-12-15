@@ -2,10 +2,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:ppvdigital/app/capacitacao/financas/services/financas_dashboard_logic.dart';
 import 'package:ppvdigital/design_system/app_colors.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/categoria_transacao_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
 import 'package:ppvdigital/models/contato_model.dart';
 import 'package:ppvdigital/models/divisao_transacao_model.dart';
+import 'package:ppvdigital/models/enums.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/models/transacao_recorrencia_model.dart';
 
@@ -931,6 +934,345 @@ void main() {
         snap.insights.every((i) => i.tooltip.trim().isNotEmpty),
         isTrue,
       );
+    });
+  });
+
+  group('FinancasDashboardLogic - Cartões de Crédito e Faturas', () {
+    final cardNu = CartaoCreditoModel(
+      id: 'card-1',
+      userId: activeUserId,
+      nome: 'Nubank UV',
+    );
+    final cardInter = CartaoCreditoModel(
+      id: 'card-2',
+      userId: activeUserId,
+      nome: 'Inter Black',
+    );
+
+    test('Termômetro classifica compras no cartão pelo status da fatura (aberta, fechada, parcial e paga)', () {
+      final fatAberta = FaturaModel(
+        id: 'fat-aberta',
+        userId: activeUserId,
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        valorTotal: 300.0,
+      );
+      final fatFechada = FaturaModel(
+        id: 'fat-fechada',
+        userId: activeUserId,
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        status: StatusFatura.fechada.value,
+        valorTotal: 200.0,
+      );
+      final fatPaga = FaturaModel(
+        id: 'fat-paga',
+        userId: activeUserId,
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        status: StatusFatura.paga.value,
+        valorTotal: 500.0,
+        valorPago: 500.0,
+      );
+      final fatParcial = FaturaModel(
+        id: 'fat-parcial',
+        userId: activeUserId,
+        cartaoId: cardInter.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 8),
+        dataVencimento: DateTime(2026, 12, 15),
+        status: StatusFatura.parcial.value,
+        valorTotal: 1000.0,
+        valorPago: 400.0,
+      );
+
+      final faturasById = {
+        fatAberta.id: fatAberta,
+        fatFechada.id: fatFechada,
+        fatPaga.id: fatPaga,
+        fatParcial.id: fatParcial,
+      };
+
+      final txs = [
+        TransacaoModel(
+          id: 'tx-aberta',
+          descricao: 'Mercado',
+          valor: 300.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          dataCompra: DateTime(2026, 12, 2),
+          cartaoCredito: cardNu,
+          fatura: fatAberta,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-fechada',
+          descricao: 'Farmácia',
+          valor: 200.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          dataCompra: DateTime(2026, 12),
+          cartaoCredito: cardNu,
+          fatura: fatFechada,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-paga',
+          descricao: 'Notebook',
+          valor: 500.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          dataCompra: DateTime(2026, 11, 25),
+          cartaoCredito: cardNu,
+          fatura: fatPaga,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-parcial-1',
+          descricao: 'Passagem',
+          valor: 600.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 15),
+          dataCompra: DateTime(2026, 12, 4),
+          cartaoCredito: cardInter,
+          fatura: fatParcial,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-parcial-2',
+          descricao: 'Hotel',
+          valor: 400.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 15),
+          dataCompra: DateTime(2026, 12, 5),
+          cartaoCredito: cardInter,
+          fatura: fatParcial,
+          consolidada: false,
+          divisoes: const [],
+        ),
+      ];
+
+      final snap = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        faturasById: faturasById,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+
+      // Paga (500) + Parcial pago (40% de 600+400 = 400) = 900 efetivada
+      // Aberta (300) + Fechada (200) + Parcial restante (600) = 1100 prevista
+      expect(snap.thermometer.despesaEfetivada, closeTo(900.0, 0.01));
+      expect(snap.thermometer.despesaPrevista, closeTo(1100.0, 0.01));
+
+      final snapSomenteEfetivadas = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        incluirPrevistas: false,
+        faturasById: faturasById,
+        referenceToday: DateTime(2026, 12, 11),
+      );
+
+      expect(
+        snapSomenteEfetivadas.thermometer.despesaEfetivada,
+        closeTo(900.0, 0.01),
+      );
+      expect(snapSomenteEfetivadas.thermometer.despesaPrevista, 0.0);
+      expect(
+        snapSomenteEfetivadas.categoryBreakdown.totalDespesas,
+        closeTo(900.0, 0.01),
+      );
+    });
+
+    test('pagamento_fatura evita duplicação sem filtro e abate conta bancária quando filtrada', () {
+      final fatPaga = FaturaModel(
+        id: 'fat-1',
+        userId: activeUserId,
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        status: StatusFatura.paga.value,
+        valorTotal: 700.0,
+        valorPago: 700.0,
+      );
+
+      final txs = [
+        TransacaoModel(
+          id: 'tx-card',
+          descricao: 'Compras Gerais',
+          valor: 700.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          dataCompra: DateTime(2026, 12, 2),
+          cartaoCredito: cardNu,
+          fatura: fatPaga,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-pag-consolidado',
+          descricao: 'Pagamento Fatura Nubank UV',
+          valor: 700.0,
+          tipo: TipoTransacao.pagamentoFatura.value,
+          dataCompetencia: DateTime(2026, 12, 10),
+          conta: contaNu,
+          cartaoCredito: cardNu,
+          fatura: fatPaga,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-pag-previsto',
+          descricao: 'Agendamento Fatura',
+          valor: 150.0,
+          tipo: TipoTransacao.pagamentoFatura.value,
+          dataCompetencia: DateTime(2026, 12, 20),
+          conta: contaNu,
+          cartaoCredito: cardNu,
+          fatura: fatPaga,
+          consolidada: false,
+          divisoes: const [],
+        ),
+      ];
+
+      // Sem filtro de conta: pagamento_fatura não duplica a despesa da compra
+      final snapGeral = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        faturasById: {fatPaga.id: fatPaga},
+        referenceToday: DateTime(2026, 12, 11),
+      );
+      expect(snapGeral.thermometer.despesaEfetivada, closeTo(700.0, 0.01));
+      expect(snapGeral.thermometer.despesaPrevista, 0.0);
+      // Projeção de conta bancária ainda considera pagamento previsto pendente na conta
+      expect(snapGeral.accountProjection.items.first.saldoProjetado, 850.0);
+
+      // Filtrado pela conta bancária pagadora: mostra as saídas da conta (700 consolidado + 150 previsto)
+      final snapConta = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        selectedContaIds: {contaNu.id},
+        faturasById: {fatPaga.id: fatPaga},
+        referenceToday: DateTime(2026, 12, 11),
+      );
+      expect(snapConta.thermometer.despesaEfetivada, closeTo(700.0, 0.01));
+      expect(snapConta.thermometer.despesaPrevista, closeTo(150.0, 0.01));
+    });
+
+    test('selectedCartaoIds isola apenas transações dos cartões selecionados', () {
+      final fatNu = FaturaModel(
+        id: 'fat-nu',
+        userId: activeUserId,
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        valorTotal: 400.0,
+      );
+      final fatInter = FaturaModel(
+        id: 'fat-inter',
+        userId: activeUserId,
+        cartaoId: cardInter.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 8),
+        dataVencimento: DateTime(2026, 12, 15),
+        valorTotal: 900.0,
+      );
+
+      final txs = [
+        TransacaoModel(
+          id: 'tx-nu',
+          descricao: 'Restaurante',
+          valor: 400.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          dataCompra: DateTime(2026, 12, 2),
+          cartaoCredito: cardNu,
+          fatura: fatNu,
+          categoria: catAlimentacao,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-inter',
+          descricao: 'Aluguel Extra',
+          valor: 900.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 15),
+          dataCompra: DateTime(2026, 12, 3),
+          cartaoCredito: cardInter,
+          fatura: fatInter,
+          categoria: catMoradia,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-conta',
+          descricao: 'Padaria Dinheiro',
+          valor: 50.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 5),
+          conta: contaNu,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-pag',
+          descricao: 'Pagamento Fatura',
+          valor: 400.0,
+          tipo: TipoTransacao.pagamentoFatura.value,
+          dataCompetencia: DateTime(2026, 12, 10),
+          conta: contaNu,
+          cartaoCredito: cardNu,
+          fatura: fatNu,
+          consolidada: true,
+          divisoes: const [],
+        ),
+      ];
+
+      final snap = FinancasDashboardLogic.buildSnapshot(
+        allTransactions: txs,
+        contas: [contaNu],
+        contatos: contatos,
+        selectedMonth: DateTime(2026, 12),
+        activeUserId: activeUserId,
+        selectedCartaoIds: {cardNu.id},
+        faturasById: {fatNu.id: fatNu, fatInter.id: fatInter},
+        referenceToday: DateTime(2026, 12, 11),
+      );
+
+      expect(snap.thermometer.despesaTotal, closeTo(400.0, 0.01));
+      expect(snap.categoryBreakdown.items.length, 1);
+      expect(snap.categoryBreakdown.items.first.categoryId, catAlimentacao.id);
     });
   });
 }

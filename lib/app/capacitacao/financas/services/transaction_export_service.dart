@@ -4,6 +4,22 @@ import 'package:ppvdigital/models/transacao_model.dart';
 import 'package:ppvdigital/util.dart';
 
 class TransactionExportService {
+  static String _formatCardMeta(TransacaoModel t) {
+    final parts = <String>[];
+    final cardName = t.cartaoCredito?.nome.trim() ?? '';
+    if (cardName.isNotEmpty) {
+      parts.add(cardName);
+    }
+    if (t.fatura != null) {
+      parts.add('Fatura ${t.fatura!.competenciaKey}');
+    }
+    if (t.dataCompra != null) {
+      parts.add('Compra ${DateFormat('dd/MM/yyyy').format(t.dataCompra!)}');
+    }
+    if (parts.isEmpty) return '';
+    return '[${parts.join(' • ')}]';
+  }
+
   /// Gera um texto amigável formatado para WhatsApp.
   static String formatWhatsApp({
     required List<TransacaoModel> transactions,
@@ -64,11 +80,17 @@ class TransactionExportService {
         buffer.writeln('📅 *$dateFormatted ($diaSemana)*');
 
         for (final t in dayTrans) {
-          final String emoji = t.tipo == 'receita'
-              ? '🟢'
-              : (t.tipo == 'transferencia' ? '🔵' : '🔴');
+          final String emoji = t.isCartaoCredito || t.isPagamentoFatura
+              ? '💳'
+              : (t.tipo == 'receita'
+                    ? '🟢'
+                    : (t.tipo == 'transferencia' ? '🔵' : '🔴'));
+          final String cardMeta = t.isCartaoCredito ? _formatCardMeta(t) : '';
+          final String cardSuffix = cardMeta.isNotEmpty ? ' $cardMeta' : '';
 
-          buffer.writeln('• $emoji ${t.descricao}: ${formatCurrency(t.valor)}');
+          buffer.writeln(
+            '• $emoji ${t.descricao}$cardSuffix: ${formatCurrency(t.valor)}',
+          );
         }
 
         if (saldosDiarios != null && saldosDiarios.containsKey(key)) {
@@ -93,9 +115,15 @@ class TransactionExportService {
         ..sort((a, b) => a.dataCompetencia.compareTo(b.dataCompetencia));
 
       for (final t in sortedTrans) {
-        final sign = t.tipo == 'receita' ? '+' : (t.tipo == 'despesa' ? '-' : '');
+        final sign = t.tipo == 'receita'
+            ? '+'
+            : (t.tipo == 'despesa' || t.isPagamentoFatura ? '-' : '');
+        final String cardMeta = t.isCartaoCredito ? _formatCardMeta(t) : '';
+        final String cardSuffix = cardMeta.isNotEmpty ? ' $cardMeta' : '';
 
-        buffer.writeln('• ${t.descricao}: $sign${formatCurrency(t.valor)}');
+        buffer.writeln(
+          '• ${t.descricao}$cardSuffix: $sign${formatCurrency(t.valor)}',
+        );
       }
 
       buffer.writeln('────────────────────────────');
@@ -150,21 +178,38 @@ class TransactionExportService {
       }
 
       final dateStr = DateFormat('dd/MM/yyyy').format(t.dataCompetencia);
-      final desc = escapeCsv(t.descricao);
+      final rawDesc = (t.isCartaoCredito && t.dataCompra != null)
+          ? '${t.descricao} (Compra ${DateFormat('dd/MM/yyyy').format(t.dataCompra!)})'
+          : t.descricao;
+      final desc = escapeCsv(rawDesc);
       final cat = escapeCsv(t.categoria?.name ?? '');
 
       String contaStr = t.conta?.name ?? '';
-      if (t.tipo == 'transferencia' && t.contaDestino != null) {
+      if (t.isCartaoCredito) {
+        final String cardName = t.cartaoCredito?.nome ?? '';
+        final String faturaPart = t.fatura != null
+            ? ' (Fatura ${t.fatura!.competenciaKey})'
+            : '';
+        contaStr = '$cardName$faturaPart';
+      } else if (t.tipo == 'transferencia' && t.contaDestino != null) {
         contaStr = '${t.conta?.name ?? ''} -> ${t.contaDestino?.name ?? ''}';
       }
       final conta = escapeCsv(contaStr);
 
-      final tipo = t.tipo == 'receita'
-          ? 'Receita'
-          : (t.tipo == 'transferencia' ? 'Transferência' : 'Despesa');
-      final status = t.consolidada ? 'Consolidada' : 'Pendente';
+      final tipo = t.isPagamentoFatura
+          ? 'Pagamento de Fatura'
+          : (t.tipo == 'receita'
+                ? 'Receita'
+                : (t.tipo == 'transferencia' ? 'Transferência' : 'Despesa'));
 
-      final valorStr = t.tipo == 'despesa'
+      final String status;
+      if (t.isCartaoCredito && t.fatura != null) {
+        status = 'Fatura ${t.fatura!.statusEnum.label}';
+      } else {
+        status = t.consolidada ? 'Consolidada' : 'Pendente';
+      }
+
+      final valorStr = (t.tipo == 'despesa' || t.isPagamentoFatura)
           ? '-${t.valor.toPtBr()}'
           : t.valor.toPtBr();
 
