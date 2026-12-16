@@ -493,4 +493,50 @@ void main() {
       expect(find.textContaining('780,00'), findsWidgets);
     },
   );
+
+  testWidgets(
+    'Filtrar conta e cartão juntos não duplica saldo nem exibe pagamento_fatura avulso',
+    (tester) async {
+      final currentDue = DateTime(now.year, now.month, 10);
+      final txPagamento = TransacaoModel(
+        id: 'tx_pag_nu_combo',
+        descricao: 'Pagamento Fatura Nubank UV',
+        valor: 450.0,
+        tipo: TipoTransacao.pagamentoFatura.value,
+        dataCompetencia: currentDue,
+        conta: contaNu,
+        cartaoCredito: cardNu,
+        fatura: fatNu,
+        consolidada: true,
+        divisoes: const [],
+      );
+      repo.transacoes.add(txPagamento);
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await controller.saveFinancasFilters({
+        'tabIndex': 1,
+        'selectedContas': [contaNu.id],
+        'selectedCartoes': [cardNu.id],
+      });
+      await controller.loadDocuments(
+        selectedMonth: DateTime(now.year, now.month - 1),
+      );
+      await controller.loadDocuments(selectedMonth: now);
+      expect(
+        controller.transacoesList.any((t) => t.id == 'tx_pag_nu_combo'),
+        isTrue,
+      );
+      await tester.pumpWidget(const MaterialApp(home: FinancasLayout()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Fatura Nubank UV'), findsOneWidget);
+      expect(find.text('Pagamento Fatura Nubank UV'), findsNothing);
+      // Dia 5 (-1.200,00) + Dia 10 (-450,00 compras, pagamento neutro) = -1.650,00
+      expect(find.textContaining('1.650,00'), findsOneWidget);
+      expect(find.textContaining('2.100,00'), findsNothing);
+    },
+  );
 }

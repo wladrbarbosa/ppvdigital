@@ -316,6 +316,7 @@ abstract final class CartaoFaturaService {
     required Map<String, CartaoCreditoModel> cartoesById,
     String query = '',
     Set<String> selectedContaIds = const {},
+    Set<String> selectedCartaoIds = const {},
     bool incluirPagamentosFatura = false,
   }) {
     final Map<String, List<TransacaoModel>> porFatura = {};
@@ -326,7 +327,17 @@ abstract final class CartaoFaturaService {
 
     for (final t in dayTransactions) {
       if (t.isPagamentoFatura) {
-        if (showPaymentsAsRows) {
+        final String? pagCartaoId =
+            (t.cartaoCredito != null && t.cartaoCredito!.id.isNotEmpty)
+            ? t.cartaoCredito!.id
+            : (t.fatura != null && t.fatura!.cartaoId.isNotEmpty
+                  ? t.fatura!.cartaoId
+                  : null);
+        final bool hideBecauseCardSelected =
+            !incluirPagamentosFatura &&
+            pagCartaoId != null &&
+            selectedCartaoIds.contains(pagCartaoId);
+        if (showPaymentsAsRows && !hideBecauseCardSelected) {
           avulsas.add(t);
         }
         continue;

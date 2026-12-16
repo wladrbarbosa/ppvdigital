@@ -597,6 +597,7 @@ abstract final class FinancasDashboardLogic {
     required String activeUserId,
     required Map<String, ContatoModel> contatosById,
     required Set<String> selectedContaIds,
+    Set<String> selectedCartaoIds = const {},
   }) {
     final double val = effectiveValor(
       t,
@@ -608,7 +609,17 @@ abstract final class FinancasDashboardLogic {
     if (t.tipo == 'despesa') return -val;
     if (t.isPagamentoFatura) {
       if (minhaCotaOnly || selectedContaIds.isEmpty) return 0.0;
-      if (t.conta != null && selectedContaIds.contains(t.conta!.id)) {
+      final bool contaSel =
+          t.conta != null && selectedContaIds.contains(t.conta!.id);
+      final String? pagCartaoId =
+          (t.cartaoCredito != null && t.cartaoCredito!.id.isNotEmpty)
+          ? t.cartaoCredito!.id
+          : (t.fatura != null && t.fatura!.cartaoId.isNotEmpty
+                ? t.fatura!.cartaoId
+                : null);
+      final bool cartaoSel =
+          pagCartaoId != null && selectedCartaoIds.contains(pagCartaoId);
+      if (contaSel && !cartaoSel) {
         return -val;
       }
       return 0.0;
@@ -861,6 +872,7 @@ abstract final class FinancasDashboardLogic {
           activeUserId: activeUserId,
           contatosById: contatosById,
           selectedContaIds: selectedContaIds,
+          selectedCartaoIds: selectedCartaoIds,
         );
         if (impacto < 0) {
           if (t.consolidada) {
@@ -878,6 +890,7 @@ abstract final class FinancasDashboardLogic {
           activeUserId: activeUserId,
           contatosById: contatosById,
           selectedContaIds: selectedContaIds,
+          selectedCartaoIds: selectedCartaoIds,
         );
         if (impacto > 0) {
           if (t.consolidada) {
@@ -956,6 +969,7 @@ abstract final class FinancasDashboardLogic {
           activeUserId: activeUserId,
           contatosById: contatosById,
           selectedContaIds: selectedContaIds,
+          selectedCartaoIds: selectedCartaoIds,
         );
 
         if (t.consolidada && !txDay.isBefore(firstDayOfMonth)) {
@@ -1005,6 +1019,7 @@ abstract final class FinancasDashboardLogic {
           activeUserId: activeUserId,
           contatosById: contatosById,
           selectedContaIds: selectedContaIds,
+          selectedCartaoIds: selectedCartaoIds,
         );
       }
 

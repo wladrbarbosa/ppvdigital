@@ -501,5 +501,86 @@ void main() {
       expect(plano.faturas.first.valorPago, closeTo(280.0, 0.001));
       expect(plano.faturas.first.status, StatusFatura.paga.value);
     });
+
+    test(
+      'agruparTransacoesDiaComFaturas oculta pagamento_fatura avulso quando conta e cartão estão ambos selecionados',
+      () {
+        final fatura = FaturaModel(
+          id: 'fat_combo',
+          userId: 'u1',
+          cartaoId: cartaoDiasAntes.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 11, 28),
+          dataVencimento: DateTime(2026, 12, 10),
+          status: StatusFatura.paga.value,
+          valorTotal: 300.0,
+          valorPago: 300.0,
+        );
+        final contaBanco = ContaModel(
+          id: 'acc_banco',
+          name: 'Itaú',
+          userId: 'u1',
+          saldoAtual: 1000.0,
+        );
+        final dayTxs = [
+          TransacaoModel(
+            id: 'tx_comp',
+            descricao: 'Supermercado',
+            valor: 300.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 10),
+            dataCompra: DateTime(2026, 11, 20),
+            cartaoCredito: cartaoDiasAntes,
+            fatura: fatura,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'tx_pag_fat',
+            descricao: 'Pagamento Fatura',
+            valor: 300.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 10),
+            conta: contaBanco,
+            cartaoCredito: cartaoDiasAntes,
+            fatura: fatura,
+            consolidada: true,
+            divisoes: const [],
+          ),
+        ];
+
+        // Conta + Cartão ambos selecionados -> pagamento avulso fica oculto
+        final ambos = CartaoFaturaService.agruparTransacoesDiaComFaturas(
+          dayTransactions: dayTxs,
+          faturasById: {fatura.id: fatura},
+          cartoesById: {cartaoDiasAntes.id: cartaoDiasAntes},
+          selectedContaIds: {contaBanco.id},
+          selectedCartaoIds: {cartaoDiasAntes.id},
+        );
+        expect(ambos.gruposFatura.length, 1);
+        expect(ambos.transacoesAvulsas, isEmpty);
+
+        // Apenas Conta selecionada (cartão não selecionado) -> pagamento visível no extrato
+        final soConta = CartaoFaturaService.agruparTransacoesDiaComFaturas(
+          dayTransactions: [dayTxs[1]],
+          faturasById: {fatura.id: fatura},
+          cartoesById: {cartaoDiasAntes.id: cartaoDiasAntes},
+          selectedContaIds: {contaBanco.id},
+        );
+        expect(soConta.transacoesAvulsas.length, 1);
+
+        // Filtro explícito por tipo Pagamento de Fatura -> pagamento visível mesmo com ambos selecionados
+        final explicito = CartaoFaturaService.agruparTransacoesDiaComFaturas(
+          dayTransactions: dayTxs,
+          faturasById: {fatura.id: fatura},
+          cartoesById: {cartaoDiasAntes.id: cartaoDiasAntes},
+          selectedContaIds: {contaBanco.id},
+          selectedCartaoIds: {cartaoDiasAntes.id},
+          incluirPagamentosFatura: true,
+        );
+        expect(explicito.transacoesAvulsas.length, 1);
+      },
+    );
   });
 }

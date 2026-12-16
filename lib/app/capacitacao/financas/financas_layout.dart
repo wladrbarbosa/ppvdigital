@@ -332,7 +332,12 @@ class _FinancasLayoutState extends State<FinancasLayout>
   double _calcularTotalDia(List<TransacaoModel> dayTrans, String activeUserId) {
     double total = 0.0;
     for (final t in dayTrans) {
-      total += _calcularImpactoTransacao(t, activeUserId, _selectedContas);
+      total += _calcularImpactoTransacao(
+        t,
+        activeUserId,
+        _selectedContas,
+        filteredCartoesIds: _selectedCartoes,
+      );
     }
     return total;
   }
@@ -867,6 +872,8 @@ class _FinancasLayoutState extends State<FinancasLayout>
                                                 query: _descricaoQuery,
                                                 selectedContaIds:
                                                     _selectedContas,
+                                                selectedCartaoIds:
+                                                    _selectedCartoes,
                                                 incluirPagamentosFatura:
                                                     _selectedTipos.contains(
                                                       TipoTransacao
@@ -1383,8 +1390,9 @@ class _FinancasLayoutState extends State<FinancasLayout>
   double _calcularImpactoTransacao(
     TransacaoModel t,
     String activeUserId,
-    Set<String> filteredContasIds,
-  ) {
+    Set<String> filteredContasIds, {
+    Set<String> filteredCartoesIds = const {},
+  }) {
     final double val = _mostrarDivisoes
         ? _calcularValorDivisao(t, activeUserId)
         : t.valor;
@@ -1397,7 +1405,18 @@ class _FinancasLayoutState extends State<FinancasLayout>
       if (_mostrarDivisoes || filteredContasIds.isEmpty) {
         return 0.0;
       }
-      if (t.conta != null && filteredContasIds.contains(t.conta!.id)) {
+      final bool contaSel =
+          t.conta != null && filteredContasIds.contains(t.conta!.id);
+      final String? pagCartaoId =
+          (t.cartaoCredito != null && t.cartaoCredito!.id.isNotEmpty)
+          ? t.cartaoCredito!.id
+          : (t.fatura != null && t.fatura!.cartaoId.isNotEmpty
+                ? t.fatura!.cartaoId
+                : null);
+      final bool cartaoSel =
+          pagCartaoId != null && filteredCartoesIds.contains(pagCartaoId);
+      // Como transferência interna: neutro quando conta pagadora e cartão estão ambos selecionados.
+      if (contaSel && !cartaoSel) {
         return -val;
       }
       return 0.0;
@@ -1455,8 +1474,9 @@ class _FinancasLayoutState extends State<FinancasLayout>
   double _calcularSaldoAcumuladoAnterior(
     List<TransacaoModel> allTrans,
     String activeUserId,
-    Set<String> filteredContasIds,
-  ) {
+    Set<String> filteredContasIds, {
+    Set<String> filteredCartoesIds = const {},
+  }) {
     final firstDayOfSelectedMonth = DateTime(
       _selectedMonth.year,
       _selectedMonth.month,
@@ -1464,21 +1484,33 @@ class _FinancasLayoutState extends State<FinancasLayout>
     double total = 0.0;
     for (final t in allTrans) {
       if (t.dataCompetencia.isBefore(firstDayOfSelectedMonth)) {
-        if (filteredContasIds.isNotEmpty) {
-          if (t.tipo == 'transferencia') {
-            final bool origemSel =
-                t.conta != null && filteredContasIds.contains(t.conta!.id);
-            final bool destinoSel =
-                t.contaDestino != null &&
-                filteredContasIds.contains(t.contaDestino!.id);
-            if (!origemSel && !destinoSel) continue;
-          } else {
-            if (t.conta == null || !filteredContasIds.contains(t.conta!.id)) {
-              continue;
+        if (filteredContasIds.isNotEmpty || filteredCartoesIds.isNotEmpty) {
+          bool contaSel = false;
+          if (filteredContasIds.isNotEmpty) {
+            if (t.tipo == 'transferencia') {
+              final bool origemSel =
+                  t.conta != null && filteredContasIds.contains(t.conta!.id);
+              final bool destinoSel =
+                  t.contaDestino != null &&
+                  filteredContasIds.contains(t.contaDestino!.id);
+              contaSel = origemSel || destinoSel;
+            } else {
+              contaSel =
+                  t.conta != null && filteredContasIds.contains(t.conta!.id);
             }
           }
+          final bool cartaoSel =
+              filteredCartoesIds.isNotEmpty &&
+              t.isCartaoCredito &&
+              filteredCartoesIds.contains(t.cartaoCredito!.id);
+          if (!contaSel && !cartaoSel) continue;
         }
-        total += _calcularImpactoTransacao(t, activeUserId, filteredContasIds);
+        total += _calcularImpactoTransacao(
+          t,
+          activeUserId,
+          filteredContasIds,
+          filteredCartoesIds: filteredCartoesIds,
+        );
       }
     }
     return total;
@@ -1495,6 +1527,7 @@ class _FinancasLayoutState extends State<FinancasLayout>
             allTrans,
             activeUserId,
             _selectedContas,
+            filteredCartoesIds: _selectedCartoes,
           )
         : 0.0;
 

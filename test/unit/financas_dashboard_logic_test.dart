@@ -1274,5 +1274,66 @@ void main() {
       expect(snap.categoryBreakdown.items.length, 1);
       expect(snap.categoryBreakdown.items.first.categoryId, catAlimentacao.id);
     });
+
+    test(
+      'selectedContaIds + selectedCartaoIds combinados não contam pagamento_fatura em duplicidade',
+      () {
+        final fatPaga = FaturaModel(
+          id: 'fat-combo-paga',
+          userId: activeUserId,
+          cartaoId: cardNu.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 10),
+          status: StatusFatura.paga.value,
+          valorTotal: 700.0,
+          valorPago: 700.0,
+        );
+        final txs = [
+          TransacaoModel(
+            id: 'tx-compra-combo',
+            descricao: 'Notebook Compra',
+            valor: 700.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 10),
+            dataCompra: DateTime(2026, 12, 2),
+            cartaoCredito: cardNu,
+            fatura: fatPaga,
+            categoria: catAlimentacao,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'tx-pag-combo',
+            descricao: 'Pagamento Fatura Nubank UV',
+            valor: 700.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 10),
+            conta: contaNu,
+            cartaoCredito: cardNu,
+            fatura: fatPaga,
+            consolidada: true,
+            divisoes: const [],
+          ),
+        ];
+
+        final snapAmbos = FinancasDashboardLogic.buildSnapshot(
+          allTransactions: txs,
+          contas: [contaNu],
+          contatos: contatos,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          selectedContaIds: {contaNu.id},
+          selectedCartaoIds: {cardNu.id},
+          faturasById: {fatPaga.id: fatPaga},
+          referenceToday: DateTime(2026, 12, 11),
+        );
+
+        // Deve contabilizar R$ 700,00 apenas 1 vez (não R$ 1.400,00)
+        expect(snapAmbos.thermometer.despesaEfetivada, closeTo(700.0, 0.01));
+        expect(snapAmbos.thermometer.despesaTotal, closeTo(700.0, 0.01));
+      },
+    );
   });
 }
