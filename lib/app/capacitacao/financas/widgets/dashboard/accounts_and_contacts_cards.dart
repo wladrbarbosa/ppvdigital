@@ -33,9 +33,10 @@ class AccountProjectionCard extends StatelessWidget {
 
     return DashboardCardShell(
       title: 'Saldo Atual vs. Projetado por Conta',
-      subtitle: 'Impacto das transações previstas e transferências do mês',
+      subtitle:
+          'Impacto das transações previstas, transferências e faturas do mês',
       helpTooltip:
-          'Compara o saldo atual de cada conta com o saldo após efetivar receitas, despesas e transferências previstas do mês.',
+          'Compara o saldo atual de cada conta com o saldo após efetivar receitas, despesas, transferências e faturas de cartão em aberto vinculadas à conta no mês.',
       insightText: insightText,
       insightSeverity: data.contasEmRisco.isNotEmpty
           ? InsightSeverity.error
@@ -146,6 +147,40 @@ class AccountProjectionCard extends StatelessWidget {
                     ),
                   );
                 }),
+                if (data.faturasSemContaPagadora > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.mdSm,
+                      vertical: AppSpacing.sm,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.pastelWarningContainer,
+                      borderRadius: AppRadius.roundedMd,
+                      border: Border.all(
+                        color: AppColors.pastelWarning.withValues(alpha: 0.45),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.credit_card_outlined,
+                          size: 16,
+                          color: AppColors.onPastelWarningContainer,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            'Faturas sem conta pagadora: -${data.faturasSemContaPagadora.toCurrency()} (abatido do patrimônio projetado)',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: AppColors.onPastelWarningContainer,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
             ),
     );

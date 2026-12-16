@@ -9,6 +9,7 @@ import 'package:ppvdigital/app/capacitacao/financas/financas_controller.dart';
 import 'package:ppvdigital/app/capacitacao/financas/financas_layout.dart';
 import 'package:ppvdigital/app/capacitacao/financas/widgets/dashboard/accounts_and_contacts_cards.dart';
 import 'package:ppvdigital/app/capacitacao/financas/widgets/dashboard/dashboard_insights_strip.dart';
+import 'package:ppvdigital/app/capacitacao/financas/widgets/dashboard/thermometer_and_balance_cards.dart';
 import 'package:ppvdigital/app/capacitacao/financas/widgets/financas_dashboard_view.dart';
 import 'package:ppvdigital/app/login/login_controller.dart';
 import 'package:ppvdigital/core.dart';
@@ -720,4 +721,370 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Filtro de cartões, projeção de fatura na conta pagadora, fatura sem conta pagadora e curva sem dupla contagem',
+    (tester) async {
+      final targetMonth = DateTime(2026, 12);
+      final contaNu = ContaModel(
+        id: 'acc-nu',
+        name: 'Nubank Conta',
+        userId: 'u1',
+        saldoAtual: 1000.0,
+      );
+      final cardNu = CartaoCreditoModel(
+        id: 'card-nu',
+        userId: 'u1',
+        nome: 'Nubank UV',
+        diaFechamento: 3,
+        contaPagamentoId: contaNu.id,
+      );
+      final cardSemConta = CartaoCreditoModel(
+        id: 'card-inter',
+        userId: 'u1',
+        nome: 'Inter Black',
+        diaFechamento: 8,
+        diaVencimento: 20,
+      );
+      final fatPaga = FaturaModel(
+        id: 'fat-nu-12',
+        userId: 'u1',
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        status: 'paga',
+        valorTotal: 400.0,
+        valorPago: 400.0,
+      );
+      final fatAberta = FaturaModel(
+        id: 'fat-inter-12',
+        userId: 'u1',
+        cartaoId: cardSemConta.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 8),
+        dataVencimento: DateTime(2026, 12, 20),
+        valorTotal: 250.0,
+      );
+      final fatNuProx = FaturaModel(
+        id: 'fat-nu-aberta',
+        userId: 'u1',
+        cartaoId: cardNu.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 12),
+        dataVencimento: DateTime(2026, 12, 22),
+        valorTotal: 300.0,
+      );
+
+      mockRepo.contas.add(contaNu);
+      mockRepo.cartoes.addAll([cardNu, cardSemConta]);
+      mockRepo.faturas.addAll([fatPaga, fatAberta, fatNuProx]);
+      mockRepo.transacoes.addAll([
+        TransacaoModel(
+          id: 'tx-paga-card',
+          descricao: 'Mercado UV',
+          valor: 400.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          dataCompra: DateTime(2026, 12),
+          cartaoCredito: cardNu,
+          fatura: fatPaga,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-paga-pag',
+          descricao: 'Pagamento Fatura UV',
+          valor: 400.0,
+          tipo: 'pagamento_fatura',
+          dataCompetencia: DateTime(2026, 12, 10),
+          conta: contaNu,
+          cartaoCredito: cardNu,
+          fatura: fatPaga,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-aberta-nu',
+          descricao: 'Farmácia UV',
+          valor: 300.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 22),
+          dataCompra: DateTime(2026, 12, 14),
+          cartaoCredito: cardNu,
+          fatura: fatNuProx,
+          consolidada: false,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-aberta-inter',
+          descricao: 'Compras Inter',
+          valor: 250.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 20),
+          dataCompra: DateTime(2026, 12, 6),
+          cartaoCredito: cardSemConta,
+          fatura: fatAberta,
+          consolidada: false,
+          divisoes: const [],
+        ),
+      ]);
+
+      await controller.loadDocuments(selectedMonth: targetMonth);
+
+      tester.view.physicalSize = const Size(1280, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FinancasDashboardView(
+              selectedMonth: targetMonth,
+              displayMonth: targetMonth,
+              onMonthChanged: (_) {},
+              activeUserId: 'u1',
+              referenceToday: DateTime(2026, 12, 15),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Chip de filtro de cartões visível
+      expect(find.text('Cartões: Todos'), findsOneWidget);
+      // Curva final: 1000 - 300 (fatNuProx) - 250 (fatAberta) = 450,00 (sem duplicar os 400 pagos!)
+      expect(find.textContaining('Final: R\$\u00A0450,00'), findsOneWidget);
+      // Conta pagadora abatida para 700,00 e aviso de fatura sem conta pagadora (-250,00)
+      expect(
+        find.descendant(
+          of: find.byType(AccountProjectionCard),
+          matching: find.textContaining('R\$\u00A0700,00'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Faturas sem conta pagadora: -R\$\u00A0250,00'),
+        findsOneWidget,
+      );
+
+      // Abrir filtro de cartões e selecionar apenas Nubank UV
+      await tester.tap(find.text('Cartões: Todos'));
+      await tester.pumpAndSettle();
+      expect(find.text('Filtrar por Cartões'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Nubank UV'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Aplicar'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cartões (1)'), findsOneWidget);
+      expect(
+        find.text('Fluxo líquido acumulado nos cartões selecionados'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Faturas sem conta pagadora:'),
+        findsNothing,
+      );
+
+      final savedJson = mockRepo.settings['financas_dashboard_prefs'];
+      expect(savedJson, isNotNull);
+      final decoded = json.decode(savedJson!) as Map<String, dynamic>;
+      expect(decoded['selectedCartaoIds'], ['card-nu']);
+
+      // Limpar filtro pelo botão Todos
+      await tester.tap(find.text('Cartões (1)'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Todos'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Aplicar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cartões: Todos'), findsOneWidget);
+
+      // Mobile viewport sem overflow
+      tester.view.physicalSize = const Size(400, 900);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Seletor Acumulado/Mês na Curva de Saldo Diário alterna partida em R\$ 0,00, persiste e restaura preferência',
+    (tester) async {
+      final targetMonth = DateTime(2026, 12);
+      final conta = ContaModel(
+        id: 'acc-toggle',
+        name: 'Principal',
+        userId: 'u1',
+        saldoAtual: 1000.0,
+      );
+      final card = CartaoCreditoModel(
+        id: 'card-toggle',
+        userId: 'u1',
+        nome: 'Dourado',
+        diaFechamento: 3,
+        contaPagamentoId: conta.id,
+      );
+      final fat = FaturaModel(
+        id: 'fat-toggle',
+        userId: 'u1',
+        cartaoId: card.id,
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 12, 3),
+        dataVencimento: DateTime(2026, 12, 10),
+        valorTotal: 250.0,
+      );
+
+      mockRepo.contas.add(conta);
+      mockRepo.cartoes.add(card);
+      mockRepo.faturas.add(fat);
+      mockRepo.transacoes.addAll([
+        TransacaoModel(
+          id: 'tx-tgl-rec',
+          descricao: 'Salário',
+          valor: 500.0,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 12, 5),
+          conta: conta,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
+          id: 'tx-tgl-desp',
+          descricao: 'Mercado',
+          valor: 250.0,
+          tipo: 'despesa',
+          dataCompetencia: DateTime(2026, 12, 10),
+          cartaoCredito: card,
+          fatura: fat,
+          consolidada: false,
+          divisoes: const [],
+        ),
+      ]);
+      await controller.loadDocuments(selectedMonth: targetMonth);
+
+      tester.view.physicalSize = const Size(1280, 2600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FinancasDashboardView(
+              selectedMonth: targetMonth,
+              displayMonth: targetMonth,
+              onMonthChanged: (_) {},
+              activeUserId: 'u1',
+              referenceToday: DateTime(2026, 12, 11),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Inicialmente Acumulado: saldoInicial = 1000 - 500 = 500; Final = 500 + 500 - 250 = 750,00
+      expect(
+        find.descendant(
+          of: find.byType(DailyBalanceCurveCard),
+          matching: find.text('Acumulado'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DailyBalanceCurveCard),
+          matching: find.textContaining('Final: R\$\u00A0750,00'),
+        ),
+        findsOneWidget,
+      );
+
+      // Alternar para Mês (sem acúmulo): parte de R$ 0,00 -> Final = +500 - 250 = 250,00
+      await tester.tap(
+        find.descendant(
+          of: find.byType(DailyBalanceCurveCard),
+          matching: find.text('Mês'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Sem acúmulo anterior (parte de R\$ 0,00 no mês)'),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(DailyBalanceCurveCard),
+          matching: find.textContaining('Final: R\$\u00A0250,00'),
+        ),
+        findsOneWidget,
+      );
+
+      final savedJson = mockRepo.settings['financas_dashboard_prefs'];
+      expect(savedJson, isNotNull);
+      final decoded = json.decode(savedJson!) as Map<String, dynamic>;
+      expect(decoded['dailyBalanceAccumulate'], isFalse);
+
+      // Reconstruir widget restaurando preferência salva
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FinancasDashboardView(
+              key: const ValueKey('rebuilt_dashboard'),
+              selectedMonth: targetMonth,
+              displayMonth: targetMonth,
+              onMonthChanged: (_) {},
+              activeUserId: 'u1',
+              referenceToday: DateTime(2026, 12, 11),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Sem acúmulo anterior (parte de R\$ 0,00 no mês)'),
+        findsOneWidget,
+      );
+
+      // Ao filtrar somente cartão (isShareOnlyFlow == true), seletor Acumulado/Mês é ocultado
+      await tester.tap(find.text('Cartões: Todos'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text('Dourado'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Aplicar'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(DailyBalanceCurveCard),
+          matching: find.text('Acumulado'),
+        ),
+        findsNothing,
+      );
+
+      // Mobile viewport sem overflow
+      tester.view.physicalSize = const Size(400, 900);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

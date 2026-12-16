@@ -1335,5 +1335,662 @@ void main() {
         expect(snapAmbos.thermometer.despesaTotal, closeTo(700.0, 0.01));
       },
     );
+
+    test(
+      'Curva de saldo diário não duplica fatura paga, projeta parcial/agendada, futuro/passado e incluirPrevistas',
+      () {
+        final contatosById = {for (final c in contatos) c.id: c};
+        final cardNuPag = cardNu.copyWith(contaPagamentoId: contaNu.id);
+        final cardSemConta = cardInter;
+
+        final fatPaga = FaturaModel(
+          id: 'fat-curve-paga',
+          userId: activeUserId,
+          cartaoId: cardNuPag.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 10),
+          status: StatusFatura.paga.value,
+          valorTotal: 700.0,
+          valorPago: 700.0,
+        );
+        final fatParcial = FaturaModel(
+          id: 'fat-curve-parcial',
+          userId: activeUserId,
+          cartaoId: cardNuPag.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 8),
+          dataVencimento: DateTime(2026, 12, 15),
+          status: StatusFatura.parcial.value,
+          valorTotal: 1000.0,
+          valorPago: 400.0,
+        );
+        final fatAberta = FaturaModel(
+          id: 'fat-curve-aberta',
+          userId: activeUserId,
+          cartaoId: cardNuPag.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 13),
+          dataVencimento: DateTime(2026, 12, 20),
+          status: StatusFatura.aberta.value,
+          valorTotal: 300.0,
+        );
+        final fatOutroCard = FaturaModel(
+          id: 'fat-curve-inter',
+          userId: activeUserId,
+          cartaoId: cardSemConta.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 18),
+          dataVencimento: DateTime(2026, 12, 25),
+          status: StatusFatura.aberta.value,
+          valorTotal: 250.0,
+        );
+
+        final faturasById = {
+          fatPaga.id: fatPaga,
+          fatParcial.id: fatParcial,
+          fatAberta.id: fatAberta,
+          fatOutroCard.id: fatOutroCard,
+        };
+
+        final txs = [
+          TransacaoModel(
+            id: 'c-paga',
+            descricao: 'Compra Paga',
+            valor: 700.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 10),
+            dataCompra: DateTime(2026, 12),
+            cartaoCredito: cardNuPag,
+            fatura: fatPaga,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'pag-paga',
+            descricao: 'Pagamento Fatura Paga',
+            valor: 700.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 10),
+            conta: contaNu,
+            cartaoCredito: cardNuPag,
+            fatura: fatPaga,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'c-parcial',
+            descricao: 'Compra Parcial',
+            valor: 1000.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 15),
+            dataCompra: DateTime(2026, 12, 3),
+            cartaoCredito: cardNuPag,
+            fatura: fatParcial,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'pag-parcial',
+            descricao: 'Pagamento Parcial',
+            valor: 400.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 12),
+            conta: contaNu,
+            cartaoCredito: cardNuPag,
+            fatura: fatParcial,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'c-aberta',
+            descricao: 'Compra Aberta',
+            valor: 300.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 20),
+            dataCompra: DateTime(2026, 12, 5),
+            cartaoCredito: cardNuPag,
+            fatura: fatAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'pag-agendado',
+            descricao: 'Agendamento Parcial Aberta',
+            valor: 100.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 18),
+            conta: contaNu,
+            cartaoCredito: cardNuPag,
+            fatura: fatAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'c-inter',
+            descricao: 'Compra Inter',
+            valor: 250.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 25),
+            dataCompra: DateTime(2026, 12, 6),
+            cartaoCredito: cardSemConta,
+            fatura: fatOutroCard,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        ];
+
+        // Visão global em Dez/2026 (hoje = 13/12)
+        final curve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: faturasById,
+          referenceToday: DateTime(2026, 12, 13),
+        );
+
+        expect(curve.isCardOnlyFlow, isFalse);
+        expect(curve.saldoInicialMes, closeTo(2100.0, 0.01));
+        expect(curve.points[9].saldo, closeTo(1400.0, 0.01)); // dia 10: -700 pag
+        expect(curve.points[11].saldo, closeTo(1000.0, 0.01)); // dia 12: -400 pag
+        expect(curve.points[12].saldo, closeTo(1000.0, 0.01)); // hoje (dia 13) == saldoAtual
+        expect(curve.points[14].saldo, closeTo(400.0, 0.01)); // dia 15: -600 restante parcial
+        expect(curve.points[17].saldo, closeTo(300.0, 0.01)); // dia 18: -100 agendado
+        expect(curve.points[19].saldo, closeTo(100.0, 0.01)); // dia 20: -200 restante aberta
+        expect(curve.points[24].saldo, closeTo(-150.0, 0.01)); // dia 25: -250 inter
+        expect(curve.endingBalance, closeTo(-150.0, 0.01));
+
+        // Mês futuro (Jan/2027): saldo inicial deve bater exatamente com o fechamento de Dez
+        final futureCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2027),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: faturasById,
+          referenceToday: DateTime(2026, 12, 13),
+        );
+        expect(futureCurve.saldoInicialMes, closeTo(-150.0, 0.01));
+
+        // Mês passado (Nov/2026): desfaz os pagamentos consolidados de Dez
+        final pastCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2026, 11),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: faturasById,
+          referenceToday: DateTime(2026, 12, 13),
+        );
+        expect(pastCurve.saldoInicialMes, closeTo(2100.0, 0.01));
+        expect(pastCurve.endingBalance, closeTo(2100.0, 0.01));
+
+        // incluirPrevistas = false: mantém pagamentos consolidados no fluxo de caixa real
+        final realizedCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          incluirPrevistas: false,
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: faturasById,
+          referenceToday: DateTime(2026, 12, 13),
+        );
+        expect(realizedCurve.saldoInicialMes, closeTo(2100.0, 0.01));
+        expect(realizedCurve.points[9].saldo, closeTo(1400.0, 0.01));
+        expect(realizedCurve.endingBalance, closeTo(1000.0, 0.01));
+
+        // Filtro por conta pagadora: inclui faturas do cardNuPag, ignora cardSemConta
+        final contaCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          selectedContaIds: {contaNu.id},
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: faturasById,
+          referenceToday: DateTime(2026, 12, 13),
+        );
+        expect(contaCurve.endingBalance, closeTo(100.0, 0.01));
+
+        // Filtro somente cartão (card-only flow)
+        final cardOnlyCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          incluirPrevistas: false,
+          selectedCartaoIds: {cardNuPag.id},
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: faturasById,
+          referenceToday: DateTime(2026, 12, 13),
+        );
+        expect(cardOnlyCurve.isCardOnlyFlow, isTrue);
+        expect(cardOnlyCurve.isShareOnlyFlow, isTrue);
+        expect(cardOnlyCurve.saldoInicialMes, 0.0);
+        // Paga (700) + Parcial pago (400) = -1100
+        expect(cardOnlyCurve.endingBalance, closeTo(-1100.0, 0.01));
+      },
+    );
+
+    test(
+      'AccountProjection abate faturas do mês na conta pagadora e separa faturas sem conta pagadora',
+      () {
+        final cardNuPag = cardNu.copyWith(contaPagamentoId: contaNu.id);
+        final cardSemConta = cardInter;
+
+        final fatNuParcial = FaturaModel(
+          id: 'fat-proj-nu',
+          userId: activeUserId,
+          cartaoId: cardNuPag.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 15),
+          status: StatusFatura.parcial.value,
+          valorTotal: 1400.0,
+          valorPago: 200.0,
+        );
+        final fatInterAberta = FaturaModel(
+          id: 'fat-proj-inter',
+          userId: activeUserId,
+          cartaoId: cardSemConta.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 18),
+          dataVencimento: DateTime(2026, 12, 22),
+          status: StatusFatura.aberta.value,
+          valorTotal: 250.0,
+        );
+
+        final txs = [
+          TransacaoModel(
+            id: 'tx-nu-1',
+            descricao: 'Compras Nu',
+            valor: 1400.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 15),
+            cartaoCredito: cardNuPag,
+            fatura: fatNuParcial,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'tx-nu-pag-agendado',
+            descricao: 'Agendamento Nu',
+            valor: 300.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 15),
+            conta: contaNu,
+            cartaoCredito: cardNuPag,
+            fatura: fatNuParcial,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'tx-inter-1',
+            descricao: 'Compras Inter',
+            valor: 250.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 22),
+            cartaoCredito: cardSemConta,
+            fatura: fatInterAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        ];
+
+        final proj = FinancasDashboardLogic.computeAccountProjections(
+          allTransactions: txs,
+          contas: [contaNu, contaItau],
+          selectedMonth: DateTime(2026, 12),
+          cartoes: [cardNuPag, cardSemConta],
+          faturasById: {
+            fatNuParcial.id: fatNuParcial,
+            fatInterAberta.id: fatInterAberta,
+          },
+        );
+
+        final nuItem = proj.items.firstWhere((i) => i.conta.id == contaNu.id);
+        final itauItem = proj.items.firstWhere(
+          (i) => i.conta.id == contaItau.id,
+        );
+        // contaNu: 1000 - 300 (agendado) - 900 (restante fatura) = -200
+        expect(nuItem.impactoPrevistoMes, closeTo(-1200.0, 0.01));
+        expect(nuItem.saldoProjetado, closeTo(-200.0, 0.01));
+        expect(nuItem.emRisco, isTrue);
+        expect(nuItem.deficitProjetado, closeTo(200.0, 0.01));
+        expect(itauItem.saldoProjetado, closeTo(500.0, 0.01));
+        expect(proj.faturasSemContaPagadora, closeTo(250.0, 0.01));
+        expect(proj.patrimonioProjetado, closeTo(50.0, 0.01));
+
+        // Filtrado apenas por cardNuPag -> não inclui fatInterAberta sem conta
+        final projCardFiltrado =
+            FinancasDashboardLogic.computeAccountProjections(
+              allTransactions: txs,
+              contas: [contaNu, contaItau],
+              selectedMonth: DateTime(2026, 12),
+              selectedCartaoIds: {cardNuPag.id},
+              cartoes: [cardNuPag, cardSemConta],
+              faturasById: {
+                fatNuParcial.id: fatNuParcial,
+                fatInterAberta.id: fatInterAberta,
+              },
+            );
+        expect(projCardFiltrado.faturasSemContaPagadora, 0.0);
+        expect(projCardFiltrado.patrimonioProjetado, closeTo(300.0, 0.01));
+      },
+    );
+
+    test(
+      'Padrão de Gastos usa dataCompra no cartão, Horizonte exclui fatura paga e Termômetro/Evolução tratam estorno e pagamento',
+      () {
+        final contatosById = {for (final c in contatos) c.id: c};
+        final fatPaga = FaturaModel(
+          id: 'fat-pat-paga',
+          userId: activeUserId,
+          cartaoId: cardNu.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 10), // quinta, Sem 2
+          status: StatusFatura.paga.value,
+          valorTotal: 200.0,
+          valorPago: 200.0,
+        );
+        final fatAberta = FaturaModel(
+          id: 'fat-pat-aberta',
+          userId: activeUserId,
+          cartaoId: cardInter.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 15),
+          dataVencimento: DateTime(2026, 12, 22), // terça, Sem 4
+          status: StatusFatura.aberta.value,
+          valorTotal: 350.0,
+        );
+
+        final txs = [
+          // Compra no Sábado 05/12 (Sem 1), fatura vence Quinta 10/12 (Sem 2)
+          TransacaoModel(
+            id: 'tx-sab-1',
+            descricao: 'Jantar',
+            valor: 200.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 10),
+            dataCompra: DateTime(2026, 12, 5),
+            cartaoCredito: cardNu,
+            fatura: fatPaga,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          // Compra no Sábado 19/12 (Sem 3), fatura vence Terça 22/12 (Sem 4)
+          TransacaoModel(
+            id: 'tx-sab-2',
+            descricao: 'Cinema',
+            valor: 350.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 22),
+            dataCompra: DateTime(2026, 12, 19),
+            cartaoCredito: cardInter,
+            fatura: fatAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          // Estorno (receita) em fatura paga vs aberta
+          TransacaoModel(
+            id: 'tx-estorno-pago',
+            descricao: 'Estorno Loja',
+            valor: 80.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 12, 10),
+            cartaoCredito: cardNu,
+            fatura: fatPaga,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'tx-estorno-aberto',
+            descricao: 'Cashback',
+            valor: 40.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 12, 22),
+            cartaoCredito: cardInter,
+            fatura: fatAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          // Pagamento fatura pela contaNu
+          TransacaoModel(
+            id: 'tx-pag-evo',
+            descricao: 'Pagamento Fat Nu',
+            valor: 200.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 10),
+            conta: contaNu,
+            cartaoCredito: cardNu,
+            fatura: fatPaga,
+            consolidada: true,
+            divisoes: const [],
+          ),
+        ];
+
+        final faturasById = {fatPaga.id: fatPaga, fatAberta.id: fatAberta};
+
+        // Spending pattern: sábado (index 5) recebe ambos os gastos
+        final pattern = FinancasDashboardLogic.computeSpendingPattern(
+          allTransactions: txs,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          faturasById: faturasById,
+        );
+        expect(pattern.peakWeekday?.weekday, DateTime.saturday);
+        expect(pattern.byWeekday[5].total, closeTo(550.0, 0.01));
+        expect(pattern.byWeekday[3].total, 0.0); // Quinta do vencimento = 0
+        expect(pattern.byWeekday[1].total, 0.0); // Terça do vencimento = 0
+        expect(pattern.byMonthWeek[0].total, closeTo(200.0, 0.01)); // Sem 1
+        expect(pattern.byMonthWeek[2].total, closeTo(350.0, 0.01)); // Sem 3
+
+        // Installment horizon: apenas compra aberta (350) entra como avulsoPrevisto
+        final horizon = FinancasDashboardLogic.computeInstallmentHorizon(
+          allTransactions: txs,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          faturasById: faturasById,
+        );
+        expect(horizon.months.first.valorAvulsoPrevisto, closeTo(350.0, 0.01));
+
+        // Termômetro: estorno em fatura paga = efetivado (80), em aberta = previsto (40)
+        final thermAll = FinancasDashboardLogic.computeMonthlyThermometer(
+          allTransactions: txs,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          faturasById: faturasById,
+        );
+        expect(thermAll.receitaEfetivada, closeTo(80.0, 0.01));
+        expect(thermAll.receitaPrevista, closeTo(40.0, 0.01));
+
+        final thermEfet = FinancasDashboardLogic.computeMonthlyThermometer(
+          allTransactions: txs,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          incluirPrevistas: false,
+          faturasById: faturasById,
+        );
+        expect(thermEfet.receitaEfetivada, closeTo(80.0, 0.01));
+        expect(thermEfet.receitaPrevista, 0.0);
+
+        // Evolução Mensal filtrada por contaNu inclui pagamento_fatura (200)
+        final evoConta = FinancasDashboardLogic.computeMonthlyEvolution(
+          allTransactions: txs,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          selectedContaIds: {contaNu.id},
+          faturasById: faturasById,
+        );
+        expect(evoConta.points.last.despesas, closeTo(200.0, 0.01));
+
+        // Evolução Mensal com contaNu + cardNu não duplica pagamento_fatura (200, não 400)
+        final evoAmbos = FinancasDashboardLogic.computeMonthlyEvolution(
+          allTransactions: txs,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          selectedContaIds: {contaNu.id},
+          selectedCartaoIds: {cardNu.id},
+          faturasById: faturasById,
+        );
+        expect(evoAmbos.points.last.despesas, closeTo(200.0, 0.01));
+      },
+    );
+
+    test(
+      'Curva de saldo diário sem acúmulo parte de zero, preserva deltas do mês e suprime alerta de vale no caixa',
+      () {
+        final contatosById = {for (final c in contatos) c.id: c};
+        final cardNuPag = cardNu.copyWith(contaPagamentoId: contaNu.id);
+        final fatAberta = FaturaModel(
+          id: 'fat-noacc-aberta',
+          userId: activeUserId,
+          cartaoId: cardNuPag.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 12),
+          dataVencimento: DateTime(2026, 12, 20),
+          valorTotal: 300.0,
+        );
+        final fatPaga = FaturaModel(
+          id: 'fat-noacc-paga',
+          userId: activeUserId,
+          cartaoId: cardNuPag.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 10),
+          status: StatusFatura.paga.value,
+          valorTotal: 400.0,
+          valorPago: 400.0,
+        );
+
+        final txs = [
+          // Dia 5: -600 (no modo sem acúmulo fica -600, embora contaNu.saldoAtual seja 1000)
+          TransacaoModel(
+            id: 'noacc-desp',
+            descricao: 'Aluguel',
+            valor: 600.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 5),
+            conta: contaNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Dia 10: -400 pagamento de fatura paga (compra no cartão não duplica)
+          TransacaoModel(
+            id: 'noacc-card-paga',
+            descricao: 'Mercado',
+            valor: 400.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 10),
+            cartaoCredito: cardNuPag,
+            fatura: fatPaga,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'noacc-pag-paga',
+            descricao: 'Pag Fatura',
+            valor: 400.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 10),
+            conta: contaNu,
+            cartaoCredito: cardNuPag,
+            fatura: fatPaga,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Dia 15: +1500 salário
+          TransacaoModel(
+            id: 'noacc-rec',
+            descricao: 'Salário',
+            valor: 1500.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 12, 15),
+            conta: contaNu,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          // Dia 20: -300 fatura aberta
+          TransacaoModel(
+            id: 'noacc-card-aberta',
+            descricao: 'Compras',
+            valor: 300.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 20),
+            cartaoCredito: cardNuPag,
+            fatura: fatAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        ];
+
+        final snapNoAcc = FinancasDashboardLogic.buildSnapshot(
+          allTransactions: txs,
+          contas: [contaNu], // saldoAtual = 1000
+          contatos: contatos,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          cartoes: [cardNuPag],
+          faturasById: {fatPaga.id: fatPaga, fatAberta.id: fatAberta},
+          dailyBalanceAccumulate: false,
+          referenceToday: DateTime(2026, 12, 11),
+        );
+
+        expect(snapNoAcc.dailyBalance.accumulatePreviousMonths, isFalse);
+        expect(snapNoAcc.dailyBalance.saldoInicialMes, 0.0);
+        expect(snapNoAcc.dailyBalance.points[4].saldo, closeTo(-600.0, 0.01));
+        expect(snapNoAcc.dailyBalance.points[9].saldo, closeTo(-1000.0, 0.01));
+        expect(snapNoAcc.dailyBalance.points[14].saldo, closeTo(500.0, 0.01));
+        expect(snapNoAcc.dailyBalance.points[19].saldo, closeTo(200.0, 0.01));
+        expect(snapNoAcc.dailyBalance.endingBalance, closeTo(200.0, 0.01));
+        expect(snapNoAcc.dailyBalance.hasNegativeRisk, isTrue);
+        // Não deve disparar cash_valley_negative quando está sem acúmulo
+        expect(
+          snapNoAcc.insights.any((i) => i.id == 'cash_valley_negative'),
+          isFalse,
+        );
+
+        // Comparação com acumulado ativo: saldoInicialMes = 1000 - (-600 - 400) = 2000
+        final curveAcc = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaNu],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          cartoes: [cardNuPag],
+          faturasById: {fatPaga.id: fatPaga, fatAberta.id: fatAberta},
+          referenceToday: DateTime(2026, 12, 11),
+        );
+        expect(curveAcc.accumulatePreviousMonths, isTrue);
+        expect(curveAcc.saldoInicialMes, closeTo(2000.0, 0.01));
+        expect(curveAcc.endingBalance, closeTo(2200.0, 0.01));
+      },
+    );
   });
 }

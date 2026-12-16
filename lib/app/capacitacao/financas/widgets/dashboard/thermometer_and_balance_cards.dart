@@ -282,9 +282,13 @@ class DailyBalanceCurveCard extends StatelessWidget {
   const DailyBalanceCurveCard({
     super.key,
     required this.data,
+    this.accumulatePreviousMonths = true,
+    this.onAccumulateChanged,
   });
 
   final DailyBalanceCurveData data;
+  final bool accumulatePreviousMonths;
+  final ValueChanged<bool>? onAccumulateChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -302,17 +306,43 @@ class DailyBalanceCurveCard extends StatelessWidget {
 
     final String? insightText = _buildInsight();
 
+    final String subtitleText;
+    if (data.isCardOnlyFlow) {
+      subtitleText = 'Fluxo líquido acumulado nos cartões selecionados';
+    } else if (data.isShareOnlyFlow) {
+      subtitleText = 'Fluxo líquido acumulado na sua cota';
+    } else if (!data.accumulatePreviousMonths) {
+      subtitleText = 'Sem acúmulo anterior (parte de R\$ 0,00 no mês)';
+    } else {
+      subtitleText = 'Contínuo = realizado • Tracejado = projetado';
+    }
+
+    final InsightSeverity insightSeverity;
+    if (!data.hasNegativeRisk) {
+      insightSeverity = InsightSeverity.info;
+    } else if (!data.accumulatePreviousMonths && !data.isShareOnlyFlow) {
+      insightSeverity = InsightSeverity.warning;
+    } else {
+      insightSeverity = InsightSeverity.error;
+    }
+
     return DashboardCardShell(
       title: 'Curva de Saldo Diário',
-      subtitle: data.isShareOnlyFlow
-          ? 'Fluxo líquido acumulado na sua cota'
-          : 'Contínuo = realizado • Tracejado = projetado',
+      subtitle: subtitleText,
       helpTooltip:
-          'Mostra a evolução diária do saldo ao longo do mês, destacando o menor ponto (risco de vale no caixa) e a projeção final.',
+          'Mostra a evolução diária do saldo ao longo do mês, destacando o menor ponto (risco de vale no caixa) e a projeção final. Alterne entre Acumulado e Mês para iniciar de R\$ 0,00.',
+      trailing: (!data.isShareOnlyFlow && onAccumulateChanged != null)
+          ? DashboardSegmentedChip<bool>(
+              options: const [true, false],
+              selected: accumulatePreviousMonths,
+              labelBuilder: (acc) => acc ? 'Acumulado' : 'Mês',
+              tooltip:
+                  'Alternar entre saldo acumulado com meses anteriores ou fluxo líquido apenas do mês selecionado',
+              onSelected: onAccumulateChanged!,
+            )
+          : null,
       insightText: insightText,
-      insightSeverity: data.hasNegativeRisk
-          ? InsightSeverity.error
-          : InsightSeverity.info,
+      insightSeverity: insightSeverity,
       insightIcon: data.hasNegativeRisk
           ? 'warning_amber_rounded'
           : 'trending_up_rounded',
@@ -366,6 +396,18 @@ class DailyBalanceCurveCard extends StatelessWidget {
 
   String? _buildInsight() {
     if (data.points.isEmpty) return null;
+    if (!data.accumulatePreviousMonths && !data.isShareOnlyFlow) {
+      if (data.hasNegativeRisk && data.minPoint != null) {
+        final minPt = data.minPoint!;
+        final dateStr = DateFormat('dd/MM', 'pt_BR').format(minPt.date);
+        return 'Fluxo do mês fica negativo em $dateStr (${minPt.saldo.toCurrency()}) e encerra em ${data.endingBalance.toCurrency()}.';
+      }
+      if (data.minPoint != null && data.maxPoint != null) {
+        final minStr = DateFormat('dd/MM', 'pt_BR').format(data.minPoint!.date);
+        return 'Fluxo líquido do mês se mantém positivo (mínimo de ${data.minPoint!.saldo.toCurrency()} em $minStr e fechamento em ${data.endingBalance.toCurrency()}).';
+      }
+      return null;
+    }
     if (data.hasNegativeRisk && data.minPoint != null) {
       final minPt = data.minPoint!;
       final dateStr = DateFormat('dd/MM', 'pt_BR').format(minPt.date);

@@ -11,7 +11,9 @@ import 'package:ppvdigital/app/capacitacao/financas/widgets/dashboard/thermomete
 import 'package:ppvdigital/app/capacitacao/financas/widgets/seletor_mes_widget.dart';
 import 'package:ppvdigital/core.dart';
 import 'package:ppvdigital/design_system/design_system.dart';
+import 'package:ppvdigital/models/cartao_credito_model.dart';
 import 'package:ppvdigital/models/conta_model.dart';
+import 'package:ppvdigital/models/fatura_model.dart';
 
 /// Aba principal de Dashboard Financeiro reunindo os 9 blocos gráficos,
 /// faixa de insights automáticos e filtros interativos persistidos localmente.
@@ -44,7 +46,9 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
   int _horizonMonths = 6;
   int _spendingWindowMonths = 1;
   bool _contactsAllOpen = true;
+  bool _dailyBalanceAccumulate = true;
   final Set<String> _selectedContaIds = {};
+  final Set<String> _selectedCartaoIds = {};
   bool _prefsLoaded = false;
 
   @override
@@ -82,10 +86,18 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
           if (map['contactsAllOpen'] is bool) {
             _contactsAllOpen = map['contactsAllOpen'] as bool;
           }
+          if (map['dailyBalanceAccumulate'] is bool) {
+            _dailyBalanceAccumulate = map['dailyBalanceAccumulate'] as bool;
+          }
           if (map['selectedContaIds'] is List) {
             _selectedContaIds
               ..clear()
               ..addAll((map['selectedContaIds'] as List).cast<String>());
+          }
+          if (map['selectedCartaoIds'] is List) {
+            _selectedCartaoIds
+              ..clear()
+              ..addAll((map['selectedCartaoIds'] as List).cast<String>());
           }
         });
       }
@@ -109,7 +121,9 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
         'horizonMonths': _horizonMonths,
         'spendingWindowMonths': _spendingWindowMonths,
         'contactsAllOpen': _contactsAllOpen,
+        'dailyBalanceAccumulate': _dailyBalanceAccumulate,
         'selectedContaIds': _selectedContaIds.toList(),
+        'selectedCartaoIds': _selectedCartaoIds.toList(),
       };
       Core.financasController.repository.saveSetting(
         _prefsKey,
@@ -185,6 +199,76 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
     }
   }
 
+  Future<void> _openCardsFilterDialog(List<CartaoCreditoModel> cartoes) async {
+    final Set<String> tempSelection = Set<String>.from(_selectedCartaoIds);
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text('Filtrar por Cartões'),
+              content: SizedBox(
+                width: 340,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: cartoes.map((c) {
+                      final bool checked = tempSelection.contains(c.id);
+                      return CheckboxListTile(
+                        title: Text(c.nome),
+                        subtitle: Text(
+                          'Vence dia ${c.diaVencimento}${c.arquivado ? ' • Arquivado' : ''}',
+                        ),
+                        value: checked,
+                        onChanged: (val) {
+                          setDialogState(() {
+                            if (val == true) {
+                              tempSelection.add(c.id);
+                            } else {
+                              tempSelection.remove(c.id);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () {
+                    setDialogState(() {
+                      tempSelection.clear();
+                    });
+                  },
+                  child: const Text('Todos'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(false),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(true),
+                  child: const Text('Aplicar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      setState(() {
+        _selectedCartaoIds
+          ..clear()
+          ..addAll(tempSelection);
+      });
+      _persistPrefs();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isDark = Theme.of(context).brightness == Brightness.dark;
@@ -194,6 +278,8 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
         final ctrl = Core.financasController;
         final allTransactions = ctrl.transacoesList.toList();
         final contas = ctrl.contasList.toList();
+        final cartoes = ctrl.cartoesList.toList();
+        final faturas = ctrl.faturasList.toList();
         final contatos = ctrl.contatosList.toList();
         final bool isSyncing = ctrl.isSyncing;
 
@@ -201,8 +287,18 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
         final Set<String> effectiveSelectedContas = _selectedContaIds
             .where(validContaIds.contains)
             .toSet();
+        final Set<String> validCartaoIds = {for (final c in cartoes) c.id};
+        final Set<String> effectiveSelectedCartoes = _selectedCartaoIds
+            .where(validCartaoIds.contains)
+            .toSet();
+        final Map<String, FaturaModel> faturasById = {
+          for (final f in faturas) f.id: f,
+        };
 
-        if (allTransactions.isEmpty && contas.isEmpty && isSyncing) {
+        if (allTransactions.isEmpty &&
+            contas.isEmpty &&
+            cartoes.isEmpty &&
+            isSyncing) {
           return Column(
             children: [
               SeletorMesWidget(
@@ -226,10 +322,14 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
           minhaCotaOnly: _minhaCotaOnly,
           incluirPrevistas: _incluirPrevistas,
           selectedContaIds: effectiveSelectedContas,
+          selectedCartaoIds: effectiveSelectedCartoes,
+          cartoes: cartoes,
+          faturasById: faturasById,
           evolutionMonths: _evolutionMonths,
           horizonMonths: _horizonMonths,
           spendingWindowMonths: _spendingWindowMonths,
           contactsAllOpen: _contactsAllOpen,
+          dailyBalanceAccumulate: _dailyBalanceAccumulate,
           referenceToday: widget.referenceToday,
         );
 
@@ -251,6 +351,11 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
                   );
                   final dailyCurveCard = DailyBalanceCurveCard(
                     data: snapshot.dailyBalance,
+                    accumulatePreviousMonths: _dailyBalanceAccumulate,
+                    onAccumulateChanged: (val) {
+                      setState(() => _dailyBalanceAccumulate = val);
+                      _persistPrefs();
+                    },
                   );
                   final categoryCard = CategoryBreakdownCard(
                     data: snapshot.categoryBreakdown,
@@ -310,6 +415,8 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
                           isDark: isDark,
                           contas: contas,
                           effectiveSelectedContas: effectiveSelectedContas,
+                          cartoes: cartoes,
+                          effectiveSelectedCartoes: effectiveSelectedCartoes,
                         ),
                         if (snapshot.insights.isNotEmpty) ...[
                           const SizedBox(height: AppSpacing.md),
@@ -374,6 +481,8 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
     required bool isDark,
     required List<ContaModel> contas,
     required Set<String> effectiveSelectedContas,
+    required List<CartaoCreditoModel> cartoes,
+    required Set<String> effectiveSelectedCartoes,
   }) {
     final Color activeBg = isDark
         ? AppColors.primaryContainerDark
@@ -447,6 +556,30 @@ class _FinancasDashboardViewState extends State<FinancasDashboardView> {
                     : null,
               ),
               onPressed: () => _openAccountsFilterDialog(contas),
+            ),
+          ),
+        if (cartoes.isNotEmpty)
+          Tooltip(
+            message:
+                'Filtra os gráficos e métricas do dashboard para mostrar apenas os cartões selecionados.',
+            child: ActionChip(
+              avatar: Icon(
+                Icons.credit_card_outlined,
+                size: 16,
+                color: effectiveSelectedCartoes.isNotEmpty ? activeFg : null,
+              ),
+              backgroundColor: effectiveSelectedCartoes.isNotEmpty
+                  ? activeBg
+                  : null,
+              label: Text(
+                effectiveSelectedCartoes.isEmpty
+                    ? 'Cartões: Todos'
+                    : 'Cartões (${effectiveSelectedCartoes.length})',
+                style: effectiveSelectedCartoes.isNotEmpty
+                    ? TextStyle(color: activeFg, fontWeight: FontWeight.w600)
+                    : null,
+              ),
+              onPressed: () => _openCardsFilterDialog(cartoes),
             ),
           ),
       ],
