@@ -908,4 +908,171 @@ void main() {
       'Nubank Black',
     );
   });
+
+  test(
+    'handleRealtimeEvent preserves cartaoId on fatura update without cartaoCredito',
+    () async {
+      final card = CartaoCreditoModel(
+        id: 'card_rt_1',
+        userId: 'user1',
+        nome: 'Cartão Dourado',
+      );
+      await driftRepository.createCartao(cartao: card);
+
+      final fatura = FaturaModel(
+        id: 'fat_rt_1',
+        userId: 'user1',
+        cartaoId: 'card_rt_1',
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 11, 28),
+        dataVencimento: DateTime(2026, 12, 10),
+        valorTotal: 100.0,
+      );
+      await driftRepository.createFatura(fatura: fatura);
+
+      // Realtime update sem cartaoCredito (como o Appwrite envia em relationships)
+      await driftRepository.handleRealtimeEvent(
+        tableId: Core.tableFaturas,
+        action: 'update',
+        payload: {
+          r'$id': 'fat_rt_1',
+          'userId': 'user1',
+          'ano': 2026,
+          'mes': 12,
+          'dataFechamento': DateTime(2026, 11, 28).toIso8601String(),
+          'dataVencimento': DateTime(2026, 12, 10).toIso8601String(),
+          'status': 'paga',
+          'valorTotal': 250.0,
+          'valorPago': 250.0,
+        },
+      );
+
+      // Realtime update com cartaoCredito: null
+      await driftRepository.handleRealtimeEvent(
+        tableId: Core.tableFaturas,
+        action: 'update',
+        payload: {
+          r'$id': 'fat_rt_1',
+          'userId': 'user1',
+          'cartaoCredito': null,
+          'ano': 2026,
+          'mes': 12,
+          'dataFechamento': DateTime(2026, 11, 28).toIso8601String(),
+          'dataVencimento': DateTime(2026, 12, 10).toIso8601String(),
+          'status': 'paga',
+          'valorTotal': 300.0,
+          'valorPago': 300.0,
+        },
+      );
+
+      final localFaturas = await driftRepository.getFaturas(
+        usuarioId: 'user1',
+        cartaoId: 'card_rt_1',
+        forceLocal: true,
+      );
+      expect(localFaturas.length, 1);
+      expect(localFaturas.first.id, 'fat_rt_1');
+      expect(localFaturas.first.cartaoId, 'card_rt_1');
+      expect(localFaturas.first.valorTotal, 300.0);
+      expect(localFaturas.first.valorPago, 300.0);
+      expect(localFaturas.first.status, 'paga');
+    },
+  );
+
+  test(
+    'handleRealtimeEvent infers cartaoId from local transaction when fatura create omits cartaoCredito',
+    () async {
+      final card = CartaoCreditoModel(
+        id: 'card_infer_1',
+        userId: 'user1',
+        nome: 'Cartão Inferido',
+      );
+      await driftRepository.createCartao(cartao: card);
+
+      // Cria transação local vinculada à fatura fat_infer_1 antes da fatura existir no Drift
+      await driftRepository.handleRealtimeEvent(
+        tableId: Core.tableTransacoes,
+        action: 'create',
+        payload: {
+          r'$id': 'tx_infer_1',
+          'descricao': 'Compra prévia',
+          'valor': 120.0,
+          'tipo': 'despesa',
+          'dataCompetencia': DateTime(2026, 12, 10).toIso8601String(),
+          'dataCompra': DateTime(2026, 11, 20).toIso8601String(),
+          'consolidada': false,
+          'cartaoCredito': 'card_infer_1',
+          'fatura': 'fat_infer_1',
+        },
+      );
+
+      await driftRepository.handleRealtimeEvent(
+        tableId: Core.tableFaturas,
+        action: 'create',
+        payload: {
+          r'$id': 'fat_infer_1',
+          'userId': 'user1',
+          'ano': 2026,
+          'mes': 12,
+          'dataFechamento': DateTime(2026, 11, 28).toIso8601String(),
+          'dataVencimento': DateTime(2026, 12, 10).toIso8601String(),
+          'status': 'aberta',
+          'valorTotal': 120.0,
+          'valorPago': 0.0,
+        },
+      );
+
+      final localFaturas = await driftRepository.getFaturas(
+        usuarioId: 'user1',
+        cartaoId: 'card_infer_1',
+        forceLocal: true,
+      );
+      expect(localFaturas.length, 1);
+      expect(localFaturas.first.id, 'fat_infer_1');
+      expect(localFaturas.first.cartaoId, 'card_infer_1');
+    },
+  );
+
+  test(
+    'executeBatchOperations preserves cartaoId on fatura update with empty or null cartaoCredito',
+    () async {
+      final fatura = FaturaModel(
+        id: 'fat_batch_preserve',
+        userId: 'user1',
+        cartaoId: 'card_batch_1',
+        ano: 2026,
+        mes: 12,
+        dataFechamento: DateTime(2026, 11, 28),
+        dataVencimento: DateTime(2026, 12, 10),
+        valorTotal: 150.0,
+      );
+      await driftRepository.createFatura(fatura: fatura);
+
+      await driftRepository.executeBatchOperations([
+        {
+          'action': 'update',
+          'tableId': Core.tableFaturas,
+          'rowId': 'fat_batch_preserve',
+          'data': {'cartaoCredito': '', 'valorTotal': 200.0},
+        },
+        {
+          'action': 'update',
+          'tableId': Core.tableFaturas,
+          'rowId': 'fat_batch_preserve',
+          'data': {'cartaoCredito': null, 'status': 'fechada'},
+        },
+      ]);
+
+      final localFaturas = await driftRepository.getFaturas(
+        usuarioId: 'user1',
+        cartaoId: 'card_batch_1',
+        forceLocal: true,
+      );
+      expect(localFaturas.length, 1);
+      expect(localFaturas.first.cartaoId, 'card_batch_1');
+      expect(localFaturas.first.valorTotal, 200.0);
+      expect(localFaturas.first.status, 'fechada');
+    },
+  );
 }

@@ -260,11 +260,15 @@ class AppwriteFinancasRepository implements FinancasRepository {
   @override
   Future<bool> updateFatura({required FaturaModel fatura}) async {
     final TablesDB tablesDB = TablesDB(databases.client);
+    final data = fatura.toMap();
+    if (fatura.cartaoId.isEmpty) {
+      data.remove('cartaoCredito');
+    }
     await tablesDB.updateRow(
       databaseId: Core.databaseId,
       tableId: Core.tableFaturas,
       rowId: fatura.id,
-      data: fatura.toMap(),
+      data: data,
     );
     return true;
   }

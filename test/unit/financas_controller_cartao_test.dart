@@ -30,6 +30,9 @@ class _InMemoryFinancasRepo implements FinancasRepository {
   final List<String> lastRequestedCartaoIds = [];
   final List<DateTime?> lastRequestedTargetMonths = [];
   bool simulateEmptyCartaoIdOnCreateFatura = false;
+  List<FaturaModel>? remoteOnlyFaturas;
+  int createFaturaCalls = 0;
+  Duration? createFaturaDelay;
 
   final _cartoesCtrl = StreamController<List<CartaoCreditoModel>>.broadcast();
   final _faturasCtrl = StreamController<List<FaturaModel>>.broadcast();
@@ -145,14 +148,21 @@ class _InMemoryFinancasRepo implements FinancasRepository {
     bool forceLocal = false,
     DateTime? lastSyncedAt,
   }) async {
+    final source = (!forceLocal && remoteOnlyFaturas != null)
+        ? remoteOnlyFaturas!
+        : faturas;
     if (cartaoId != null && cartaoId.isNotEmpty) {
-      return faturas.where((f) => f.cartaoId == cartaoId).toList();
+      return source.where((f) => f.cartaoId == cartaoId).toList();
     }
-    return List.from(faturas);
+    return List.from(source);
   }
 
   @override
   Future<FaturaModel?> createFatura({required FaturaModel fatura}) async {
+    createFaturaCalls++;
+    if (createFaturaDelay != null) {
+      await Future<void>.delayed(createFaturaDelay!);
+    }
     final created = fatura.copyWith(
       id: fatura.id.isNotEmpty ? fatura.id : 'fat_${faturas.length + 1}',
       cartaoId: simulateEmptyCartaoIdOnCreateFatura ? '' : fatura.cartaoId,
@@ -1127,6 +1137,86 @@ void main() {
         // Saldo bancário não deve ser debitado
         final contaDepois = repo.contas.first;
         expect(contaDepois.saldoAtual, closeTo(saldoInicial, 0.001));
+      },
+    );
+
+    test(
+      'obterOuCriarFatura consulta remoto antes de criar e reutiliza fatura existente sem duplicar',
+      () async {
+        final card = CartaoCreditoModel(
+          id: 'card_remote_reuse',
+          userId: 'u1',
+          nome: 'Cartão Dourado',
+        );
+        repo.cartoes.add(card);
+        await controller.loadDocuments(selectedMonth: DateTime(2026, 12));
+
+        // Simula fatura com cartaoId vazio no cache local, mas íntegra no remoto
+        final corruptedLocal = FaturaModel(
+          id: 'fat_existing_remote',
+          userId: 'u1',
+          cartaoId: '',
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 11, 28),
+          dataVencimento: DateTime(2026, 12, 10),
+          valorTotal: 5650.26,
+          valorPago: 6328.59,
+          status: StatusFatura.paga.value,
+        );
+        final remoteHealthy = corruptedLocal.copyWith(cartaoId: card.id);
+        repo.faturas.add(corruptedLocal);
+        repo.remoteOnlyFaturas = [remoteHealthy];
+
+        final resolved = await controller.obterOuCriarFatura(
+          cartao: card,
+          ano: 2026,
+          mes: 12,
+        );
+
+        expect(resolved, isNotNull);
+        expect(resolved!.id, 'fat_existing_remote');
+        expect(resolved.cartaoId, card.id);
+        expect(repo.createFaturaCalls, 0);
+        expect(
+          controller.faturasList
+              .where((f) => f.id == 'fat_existing_remote')
+              .single
+              .cartaoId,
+          card.id,
+        );
+      },
+    );
+
+    test(
+      'obterOuCriarFatura deduplica chamadas concorrentes para o mesmo cartao/mes/ano',
+      () async {
+        final card = CartaoCreditoModel(
+          id: 'card_concurrent',
+          userId: 'u1',
+          nome: 'Cartão Concorrente',
+        );
+        repo.cartoes.add(card);
+        repo.createFaturaDelay = const Duration(milliseconds: 30);
+        await controller.loadDocuments(selectedMonth: DateTime(2026, 12));
+
+        final results = await Future.wait([
+          controller.obterOuCriarFatura(cartao: card, ano: 2026, mes: 12),
+          controller.obterOuCriarFatura(cartao: card, ano: 2026, mes: 12),
+        ]);
+
+        expect(results[0], isNotNull);
+        expect(results[1], isNotNull);
+        expect(results[0]!.id, results[1]!.id);
+        expect(repo.createFaturaCalls, 1);
+        expect(
+          controller.faturasList
+              .where(
+                (f) => f.cartaoId == card.id && f.ano == 2026 && f.mes == 12,
+              )
+              .length,
+          1,
+        );
       },
     );
   });

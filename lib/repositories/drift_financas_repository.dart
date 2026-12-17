@@ -622,6 +622,10 @@ class DriftFinancasRepository implements FinancasRepository {
         lastSyncedAt: lastSyncedAt,
       );
       if (remote.isNotEmpty || lastSyncedAt == null) {
+        final Map<String, String> existingCartaoByFaturaId = {
+          for (final row in local)
+            if (row.cartaoId.isNotEmpty) row.remoteId: row.cartaoId,
+        };
         await database.transaction(() async {
           if (lastSyncedAt == null) {
             final delQuery = database.delete(database.faturas)
@@ -635,7 +639,12 @@ class DriftFinancasRepository implements FinancasRepository {
             await delQuery.go();
           }
           for (final item in remote) {
-            await _upsertFatura(item);
+            final resolvedItem =
+                (item.cartaoId.isEmpty &&
+                    existingCartaoByFaturaId.containsKey(item.id))
+                ? item.copyWith(cartaoId: existingCartaoByFaturaId[item.id])
+                : item;
+            await _upsertFatura(resolvedItem);
           }
         });
       }
@@ -1804,15 +1813,15 @@ class DriftFinancasRepository implements FinancasRepository {
   }
 
   FaturasCompanion _mapDataToFaturaCompanion(Map<String, dynamic> data) {
+    final String? extractedCartaoId =
+        _extractStringId(data['cartaoCredito']) ??
+        (data['cartaoId'] as String?);
     return FaturasCompanion(
       userId: data.containsKey('userId')
           ? Value(data['userId'] as String? ?? '')
           : const Value.absent(),
-      cartaoId: data.containsKey('cartaoCredito') || data.containsKey('cartaoId')
-          ? Value(
-              _extractStringId(data['cartaoCredito']) ??
-                  (data['cartaoId'] as String? ?? ''),
-            )
+      cartaoId: (extractedCartaoId != null && extractedCartaoId.isNotEmpty)
+          ? Value(extractedCartaoId)
           : const Value.absent(),
       ano: data.containsKey('ano')
           ? Value((data['ano'] as num?)?.toInt() ?? DateTime.now().year)
@@ -2154,9 +2163,35 @@ class DriftFinancasRepository implements FinancasRepository {
   }
 
   Future<void> _upsertFatura(FaturaModel model) async {
+    FaturaModel resolved = model;
+    if (resolved.cartaoId.isEmpty && resolved.id.isNotEmpty) {
+      final existing = await (database.select(
+        database.faturas,
+      )..where((f) => f.remoteId.equals(resolved.id))).getSingleOrNull();
+      if (existing != null && existing.cartaoId.isNotEmpty) {
+        resolved = resolved.copyWith(cartaoId: existing.cartaoId);
+      } else {
+        final linkedTx =
+            await (database.select(database.transacaos)
+                  ..where(
+                    (t) =>
+                        t.faturaId.equals(resolved.id) &
+                        t.cartaoCreditoId.isNotNull(),
+                  )
+                  ..limit(1))
+                .getSingleOrNull();
+        final String? linkedCartaoId = linkedTx?.cartaoCreditoId;
+        if (linkedCartaoId != null && linkedCartaoId.isNotEmpty) {
+          resolved = resolved.copyWith(cartaoId: linkedCartaoId);
+        }
+      }
+    }
     await database
         .into(database.faturas)
-        .insert(toFaturaCompanion(model), mode: InsertMode.insertOrReplace);
+        .insert(
+          toFaturaCompanion(resolved),
+          mode: InsertMode.insertOrReplace,
+        );
   }
 
   Future<void> _upsertCategoria(CategoriaTransacaoModel model) async {

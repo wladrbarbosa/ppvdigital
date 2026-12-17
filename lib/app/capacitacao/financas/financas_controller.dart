@@ -103,6 +103,7 @@ class FinancasController {
   StreamSubscription? _categoriasSub;
   StreamSubscription? _transacoesSub;
   DateTime? _subscribedMonth;
+  final Map<String, Future<FaturaModel?>> _inFlightCreateFatura = {};
 
   Future<bool> loadDocuments({
     DateTime? selectedMonth,
@@ -407,6 +408,7 @@ class FinancasController {
     _lastSelectedMonth = DateTime.now();
     financasFuture = null;
     defaultDataCompetencia = null;
+    _inFlightCreateFatura.clear();
 
     mobx.runInAction(() {
       _contasList.clear();
@@ -654,15 +656,52 @@ class FinancasController {
     required int mes,
   }) async {
     final norm = DateTime(ano, mes);
+    final String dedupKey = '${cartao.id}_${norm.year}_${norm.month}';
+    final inFlight = _inFlightCreateFatura[dedupKey];
+    if (inFlight != null) {
+      return await inFlight;
+    }
+
+    final future = _obterOuCriarFaturaInternal(
+      cartao: cartao,
+      ano: norm.year,
+      mes: norm.month,
+    );
+    _inFlightCreateFatura[dedupKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightCreateFatura[dedupKey], future)) {
+        _inFlightCreateFatura.remove(dedupKey);
+      }
+    }
+  }
+
+  void _syncFaturasInMemory(List<FaturaModel> items) {
+    if (items.isEmpty) return;
+    mobx.runInAction(() {
+      for (final item in items) {
+        final idx = _faturasList.indexWhere((f) => f.id == item.id);
+        if (idx != -1) {
+          _faturasList[idx] = item;
+        } else {
+          _faturasList.add(item);
+        }
+      }
+    });
+  }
+
+  Future<FaturaModel?> _obterOuCriarFaturaInternal({
+    required CartaoCreditoModel cartao,
+    required int ano,
+    required int mes,
+  }) async {
     final String user = cartao.userId.isNotEmpty
         ? cartao.userId
         : await _resolveCurrentUserId();
 
     final existingInMem = _faturasList.where(
-      (f) =>
-          f.cartaoId == cartao.id &&
-          f.ano == norm.year &&
-          f.mes == norm.month,
+      (f) => f.cartaoId == cartao.id && f.ano == ano && f.mes == mes,
     );
     if (existingInMem.isNotEmpty) {
       return existingInMem.first;
@@ -674,22 +713,36 @@ class FinancasController {
       forceLocal: true,
     );
     final existingLocal = localFaturas.where(
-      (f) => f.ano == norm.year && f.mes == norm.month,
+      (f) => f.ano == ano && f.mes == mes,
     );
     if (existingLocal.isNotEmpty) {
       final found = existingLocal.first;
-      mobx.runInAction(() {
-        if (!_faturasList.any((f) => f.id == found.id)) {
-          _faturasList.add(found);
-        }
-      });
+      _syncFaturasInMemory([found]);
       return found;
+    }
+
+    // Antes de criar uma nova fatura, consulta o remoto para evitar duplicatas
+    // caso o cache local esteja vazio ou com cartaoId ausente.
+    try {
+      final remoteFaturas = await repository.getFaturas(
+        usuarioId: user,
+        cartaoId: cartao.id,
+      );
+      _syncFaturasInMemory(remoteFaturas);
+      final existingRemote = remoteFaturas.where(
+        (f) => f.ano == ano && f.mes == mes,
+      );
+      if (existingRemote.isNotEmpty) {
+        return existingRemote.first;
+      }
+    } catch (e) {
+      log('Remote fatura lookup fallback: $e');
     }
 
     final ciclo = CartaoFaturaService.calcularDatasCiclo(
       cartao: cartao,
-      ano: norm.year,
-      mes: norm.month,
+      ano: ano,
+      mes: mes,
     );
     final nova = FaturaModel(
       id: ID.unique(),
@@ -702,13 +755,13 @@ class FinancasController {
     );
     final created = await repository.createFatura(fatura: nova);
     if (created != null) {
-      mobx.runInAction(() {
-        if (!_faturasList.any((f) => f.id == created.id)) {
-          _faturasList.add(created);
-        }
-      });
+      final resolved = created.cartaoId.isNotEmpty
+          ? created
+          : created.copyWith(cartaoId: cartao.id);
+      _syncFaturasInMemory([resolved]);
+      return resolved;
     }
-    return created;
+    return null;
   }
 
   Future<void> _recalcularESalvarFaturas(Set<String> faturaIds) async {
