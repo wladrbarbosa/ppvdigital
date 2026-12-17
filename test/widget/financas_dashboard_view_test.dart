@@ -784,6 +784,16 @@ void main() {
       mockRepo.faturas.addAll([fatPaga, fatAberta, fatNuProx]);
       mockRepo.transacoes.addAll([
         TransacaoModel(
+          id: 'tx-nov-saldo',
+          descricao: 'Saldo Anterior',
+          valor: 1400.0,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 11, 20),
+          conta: contaNu,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
           id: 'tx-paga-card',
           descricao: 'Mercado UV',
           valor: 400.0,
@@ -856,7 +866,7 @@ void main() {
 
       // Chip de filtro de cartões visível
       expect(find.text('Cartões: Todos'), findsOneWidget);
-      // Curva final: 1000 - 300 (fatNuProx) - 250 (fatAberta) = 450,00 (sem duplicar os 400 pagos!)
+      // Curva final: 1400 (Nov) - 400 (fatPaga, sem duplicar pag) - 300 (fatNuProx) - 250 (fatAberta) = 450,00
       expect(find.textContaining('Final: R\$\u00A0450,00'), findsOneWidget);
       // Conta pagadora abatida para 700,00 e aviso de fatura sem conta pagadora (-250,00)
       expect(
@@ -954,6 +964,16 @@ void main() {
       mockRepo.faturas.add(fat);
       mockRepo.transacoes.addAll([
         TransacaoModel(
+          id: 'tx-tgl-nov-prev',
+          descricao: 'Saldo Anterior',
+          valor: 500.0,
+          tipo: 'receita',
+          dataCompetencia: DateTime(2026, 11, 20),
+          conta: conta,
+          consolidada: true,
+          divisoes: const [],
+        ),
+        TransacaoModel(
           id: 'tx-tgl-rec',
           descricao: 'Salário',
           valor: 500.0,
@@ -996,7 +1016,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Inicialmente Acumulado: saldoInicial = 1000 - 500 = 500; Final = 500 + 500 - 250 = 750,00
+      // Inicialmente Acumulado: saldoInicial (Nov +500, ignora saldoAtual=1000) + Dez (+500 - 250) = 750,00
       expect(
         find.descendant(
           of: find.byType(DailyBalanceCurveCard),

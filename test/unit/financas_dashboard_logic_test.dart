@@ -366,10 +366,10 @@ void main() {
       expect(thermItau.receitaEfetivada, 300);
     });
 
-    test('Curva de saldo diário ancora no saldo atual e detecta vale negativo', () {
+    test('Curva de saldo diário acumula meses anteriores pelas transações e detecta vale negativo', () {
       final contatosById = {for (final c in contatos) c.id: c};
       final txs = [
-        // Consolidado dia 5: +1000 (portanto saldo inicial do mês = 1000 - 1000 = 0? Se saldoAtual=1000 e houve +1000 em dez, inicial=0)
+        // Consolidado dia 5: +1000 (sem transações em meses anteriores -> saldoInicialMes = 0)
         TransacaoModel(
           id: 'r1',
           descricao: 'Salário',
@@ -423,7 +423,7 @@ void main() {
       expect(curve.minPoint?.saldo, closeTo(-500.0, 0.01));
       expect(curve.endingBalance, closeTo(1500.0, 0.01));
 
-      // Mês futuro (Jan/2027) -> tudo projetado e inclui previstas intermediárias de Dez/2026
+      // Mês futuro (Jan/2027) -> tudo projetado e acumula +1500 de Dez/2026
       final futureCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
         allTransactions: txs,
         contas: [contaNu],
@@ -436,7 +436,7 @@ void main() {
       expect(futureCurve.points.every((p) => p.isProjected), isTrue);
       expect(futureCurve.saldoInicialMes, closeTo(1500.0, 0.01));
 
-      // Mês passado (Nov/2026) -> nada projetado
+      // Mês passado (Nov/2026) -> nada projetado e sem transações anteriores
       final pastCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
         allTransactions: txs,
         contas: [contaNu],
@@ -446,6 +446,7 @@ void main() {
         referenceToday: DateTime(2026, 12, 11),
       );
       expect(pastCurve.points.every((p) => !p.isProjected), isTrue);
+      expect(pastCurve.saldoInicialMes, closeTo(0.0, 0.01));
 
       // Modo Minha Cota -> fluxo relativo a partir de 0
       final shareCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
@@ -1398,6 +1399,17 @@ void main() {
         };
 
         final txs = [
+          // Receita no mês anterior define o saldo acumulado inicial (2100)
+          TransacaoModel(
+            id: 'nov-saldo',
+            descricao: 'Saldo Anterior',
+            valor: 2100.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 11, 20),
+            conta: contaNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
           TransacaoModel(
             id: 'c-paga',
             descricao: 'Compra Paga',
@@ -1484,7 +1496,7 @@ void main() {
           ),
         ];
 
-        // Visão global em Dez/2026 (hoje = 13/12)
+        // Visão global em Dez/2026 (hoje = 13/12): espelha a listagem sem duplicar pagamento_fatura
         final curve = FinancasDashboardLogic.computeDailyBalanceCurve(
           allTransactions: txs,
           contas: [contaNu],
@@ -1498,12 +1510,11 @@ void main() {
 
         expect(curve.isCardOnlyFlow, isFalse);
         expect(curve.saldoInicialMes, closeTo(2100.0, 0.01));
-        expect(curve.points[9].saldo, closeTo(1400.0, 0.01)); // dia 10: -700 pag
-        expect(curve.points[11].saldo, closeTo(1000.0, 0.01)); // dia 12: -400 pag
-        expect(curve.points[12].saldo, closeTo(1000.0, 0.01)); // hoje (dia 13) == saldoAtual
-        expect(curve.points[14].saldo, closeTo(400.0, 0.01)); // dia 15: -600 restante parcial
-        expect(curve.points[17].saldo, closeTo(300.0, 0.01)); // dia 18: -100 agendado
-        expect(curve.points[19].saldo, closeTo(100.0, 0.01)); // dia 20: -200 restante aberta
+        expect(curve.points[9].saldo, closeTo(1400.0, 0.01)); // dia 10: -700 compra paga
+        expect(curve.points[11].saldo, closeTo(1400.0, 0.01)); // dia 12: pag-parcial neutro sem filtro
+        expect(curve.points[14].saldo, closeTo(400.0, 0.01)); // dia 15: -1000 compra parcial
+        expect(curve.points[17].saldo, closeTo(400.0, 0.01)); // dia 18: pag-agendado neutro sem filtro
+        expect(curve.points[19].saldo, closeTo(100.0, 0.01)); // dia 20: -300 compra aberta
         expect(curve.points[24].saldo, closeTo(-150.0, 0.01)); // dia 25: -250 inter
         expect(curve.endingBalance, closeTo(-150.0, 0.01));
 
@@ -1520,7 +1531,7 @@ void main() {
         );
         expect(futureCurve.saldoInicialMes, closeTo(-150.0, 0.01));
 
-        // Mês passado (Nov/2026): desfaz os pagamentos consolidados de Dez
+        // Mês passado (Nov/2026): parte de 0 e acumula a receita de Nov (2100)
         final pastCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
           allTransactions: txs,
           contas: [contaNu],
@@ -1531,10 +1542,10 @@ void main() {
           faturasById: faturasById,
           referenceToday: DateTime(2026, 12, 13),
         );
-        expect(pastCurve.saldoInicialMes, closeTo(2100.0, 0.01));
+        expect(pastCurve.saldoInicialMes, closeTo(0.0, 0.01));
         expect(pastCurve.endingBalance, closeTo(2100.0, 0.01));
 
-        // incluirPrevistas = false: mantém pagamentos consolidados no fluxo de caixa real
+        // incluirPrevistas = false: mantém fração paga das faturas de cartão e transações consolidadas
         final realizedCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
           allTransactions: txs,
           contas: [contaNu],
@@ -1547,10 +1558,11 @@ void main() {
           referenceToday: DateTime(2026, 12, 13),
         );
         expect(realizedCurve.saldoInicialMes, closeTo(2100.0, 0.01));
-        expect(realizedCurve.points[9].saldo, closeTo(1400.0, 0.01));
+        expect(realizedCurve.points[9].saldo, closeTo(1400.0, 0.01)); // dia 10: -700
+        expect(realizedCurve.points[14].saldo, closeTo(1000.0, 0.01)); // dia 15: -400 pago parcial
         expect(realizedCurve.endingBalance, closeTo(1000.0, 0.01));
 
-        // Filtro por conta pagadora: inclui faturas do cardNuPag, ignora cardSemConta
+        // Filtro por conta pagadora: considera somente pagamentos/lançamentos na contaNu (2100 - 700 - 400 - 100 = 900)
         final contaCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
           allTransactions: txs,
           contas: [contaNu],
@@ -1562,7 +1574,7 @@ void main() {
           faturasById: faturasById,
           referenceToday: DateTime(2026, 12, 13),
         );
-        expect(contaCurve.endingBalance, closeTo(100.0, 0.01));
+        expect(contaCurve.endingBalance, closeTo(900.0, 0.01));
 
         // Filtro somente cartão (card-only flow)
         final cardOnlyCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
@@ -1890,7 +1902,18 @@ void main() {
         );
 
         final txs = [
-          // Dia 5: -600 (no modo sem acúmulo fica -600, embora contaNu.saldoAtual seja 1000)
+          // Mês anterior: +2000 (diferente de contaNu.saldoAtual = 1000, provando cálculo via histórico)
+          TransacaoModel(
+            id: 'noacc-prev-nov',
+            descricao: 'Saldo Anterior Nov',
+            valor: 2000.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 11, 20),
+            conta: contaNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Dia 5: -600 (no modo sem acúmulo fica -600, embora saldo acumulado anterior seja 2000)
           TransacaoModel(
             id: 'noacc-desp',
             descricao: 'Aluguel',
@@ -1976,7 +1999,7 @@ void main() {
           isFalse,
         );
 
-        // Comparação com acumulado ativo: saldoInicialMes = 1000 - (-600 - 400) = 2000
+        // Comparação com acumulado ativo: saldoInicialMes = 2000 das transações anteriores (ignora contaNu.saldoAtual = 1000)
         final curveAcc = FinancasDashboardLogic.computeDailyBalanceCurve(
           allTransactions: txs,
           contas: [contaNu],
@@ -1990,6 +2013,356 @@ void main() {
         expect(curveAcc.accumulatePreviousMonths, isTrue);
         expect(curveAcc.saldoInicialMes, closeTo(2000.0, 0.01));
         expect(curveAcc.endingBalance, closeTo(2200.0, 0.01));
+      },
+    );
+
+    test(
+      'Curva de saldo diário espelha a listagem de transações e ignora conta.saldoAtual divergente',
+      () {
+        final contatosById = {for (final c in contatos) c.id: c};
+        final contaDivergenteNu = ContaModel(
+          id: contaNu.id,
+          name: contaNu.name,
+          userId: activeUserId,
+          saldoAtual: 9999.0,
+        );
+        final contaDivergenteItau = ContaModel(
+          id: contaItau.id,
+          name: contaItau.name,
+          userId: activeUserId,
+          saldoAtual: 8888.0,
+        );
+
+        final fatCard = FaturaModel(
+          id: 'fat-par-1',
+          userId: activeUserId,
+          cartaoId: cardNu.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 10),
+          status: StatusFatura.paga.value,
+          valorTotal: 150.0,
+          valorPago: 150.0,
+        );
+
+        final txs = [
+          // Nov/2026: +1200 na contaNu, -200 na contaNu (líquido +1000)
+          TransacaoModel(
+            id: 'par-nov-1',
+            descricao: 'Salário Nov',
+            valor: 1200.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 11, 5),
+            conta: contaDivergenteNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'par-nov-2',
+            descricao: 'Luz Nov',
+            valor: 200.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 11, 18),
+            conta: contaDivergenteNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Nov/2026: transferência de saída de 300 (contaNu -> contaItau)
+          TransacaoModel(
+            id: 'par-nov-3',
+            descricao: 'Transf Nov',
+            valor: 300.0,
+            tipo: 'transferencia',
+            dataCompetencia: DateTime(2026, 11, 25),
+            conta: contaDivergenteNu,
+            contaDestino: contaDivergenteItau,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Dez/2026 dia 5: +500 na contaNu
+          TransacaoModel(
+            id: 'par-dec-1',
+            descricao: 'Bônus Dez',
+            valor: 500.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 12, 5),
+            conta: contaDivergenteNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Dez/2026 dia 10: compra no cartão (150) + pagamento_fatura (150)
+          TransacaoModel(
+            id: 'par-dec-2',
+            descricao: 'Farmácia',
+            valor: 150.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 10),
+            cartaoCredito: cardNu,
+            fatura: fatCard,
+            consolidada: false,
+            divisoes: const [],
+          ),
+          TransacaoModel(
+            id: 'par-dec-3',
+            descricao: 'Pagamento Fatura',
+            valor: 150.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 10),
+            conta: contaDivergenteNu,
+            cartaoCredito: cardNu,
+            fatura: fatCard,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Dez/2026 dia 15: transferência prevista de saída 100 (contaNu -> contaItau)
+          TransacaoModel(
+            id: 'par-dec-4',
+            descricao: 'Reserva Dez',
+            valor: 100.0,
+            tipo: 'transferencia',
+            dataCompetencia: DateTime(2026, 12, 15),
+            conta: contaDivergenteNu,
+            contaDestino: contaDivergenteItau,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        ];
+
+        // 1) Visão global: saldoInicialMes = +1200 - 200 = 1000 (transf interna neutra)
+        // Dia 5: 1500, Dia 10: 1350 (-150 compra cartão; pag neutro), Dia 15: 1350
+        final globalCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaDivergenteNu, contaDivergenteItau],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          cartoes: [cardNu],
+          faturasById: {fatCard.id: fatCard},
+          referenceToday: DateTime(2026, 12, 12),
+        );
+        expect(globalCurve.saldoInicialMes, closeTo(1000.0, 0.01));
+        expect(globalCurve.points[4].saldo, closeTo(1500.0, 0.01));
+        expect(globalCurve.points[9].saldo, closeTo(1350.0, 0.01));
+        expect(globalCurve.endingBalance, closeTo(1350.0, 0.01));
+
+        // 2) Filtrado por contaNu:
+        // Nov: +1200 - 200 - 300 = 700
+        // Dez: dia 5 (+500 -> 1200), dia 10 (-150 pag fatura -> 1050), dia 15 (-100 transf -> 950)
+        final nuCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaDivergenteNu, contaDivergenteItau],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          selectedContaIds: {contaDivergenteNu.id},
+          cartoes: [cardNu],
+          faturasById: {fatCard.id: fatCard},
+          referenceToday: DateTime(2026, 12, 12),
+        );
+        expect(nuCurve.saldoInicialMes, closeTo(700.0, 0.01));
+        expect(nuCurve.points[4].saldo, closeTo(1200.0, 0.01));
+        expect(nuCurve.points[9].saldo, closeTo(1050.0, 0.01));
+        expect(nuCurve.points[14].saldo, closeTo(950.0, 0.01));
+        expect(nuCurve.endingBalance, closeTo(950.0, 0.01));
+
+        // 3) Filtrado por contaNu com incluirPrevistas = false (ignora transf prevista do dia 15)
+        final nuRealizedCurve = FinancasDashboardLogic.computeDailyBalanceCurve(
+          allTransactions: txs,
+          contas: [contaDivergenteNu, contaDivergenteItau],
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          incluirPrevistas: false,
+          selectedContaIds: {contaDivergenteNu.id},
+          cartoes: [cardNu],
+          faturasById: {fatCard.id: fatCard},
+          referenceToday: DateTime(2026, 12, 12),
+        );
+        expect(nuRealizedCurve.saldoInicialMes, closeTo(700.0, 0.01));
+        expect(nuRealizedCurve.endingBalance, closeTo(1050.0, 0.01));
+      },
+    );
+
+    test(
+      'Rigidez do orçamento acompanha transferências e pagamento de fatura igual ao Termômetro do Mês',
+      () {
+        final contaPoupanca = ContaModel(
+          id: 'acc-3',
+          name: 'Poupança',
+          userId: activeUserId,
+          saldoAtual: 0.0,
+        );
+        final fatAberta = FaturaModel(
+          id: 'fat-rig-1',
+          userId: activeUserId,
+          cartaoId: cardNu.id,
+          ano: 2026,
+          mes: 12,
+          dataFechamento: DateTime(2026, 12, 3),
+          dataVencimento: DateTime(2026, 12, 10),
+          status: StatusFatura.aberta.value,
+          valorTotal: 200.0,
+        );
+
+        final txs = [
+          // Receita na contaNu: +3000
+          TransacaoModel(
+            id: 'rig-rec',
+            descricao: 'Salário',
+            valor: 3000.0,
+            tipo: 'receita',
+            dataCompetencia: DateTime(2026, 12, 5),
+            conta: contaNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Despesa fixa na contaNu: -1000
+          TransacaoModel(
+            id: 'rig-fixo',
+            descricao: 'Aluguel',
+            valor: 1000.0,
+            tipo: 'despesa',
+            dataCompetencia: DateTime(2026, 12, 6),
+            conta: contaNu,
+            consolidada: true,
+            recorrencia: TransacaoRecorrenciaModel(
+              id: 'rec-rig-1',
+              tipoRecorrencia: 'mês',
+              frequencia: 1,
+            ),
+            divisoes: const [],
+          ),
+          // Transferência de saída avulsa de R$ 100 (contaNu -> contaPoupanca, não selecionada)
+          TransacaoModel(
+            id: 'rig-transf-out',
+            descricao: 'Aporte Poupança',
+            valor: 100.0,
+            tipo: 'transferencia',
+            dataCompetencia: DateTime(2026, 12, 8),
+            conta: contaNu,
+            contaDestino: contaPoupanca,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Transferência de saída recorrente/fixa prevista de R$ 150 (contaNu -> contaPoupanca)
+          TransacaoModel(
+            id: 'rig-transf-fixa',
+            descricao: 'Reserva Mensal',
+            valor: 150.0,
+            tipo: 'transferencia',
+            dataCompetencia: DateTime(2026, 12, 12),
+            conta: contaNu,
+            contaDestino: contaPoupanca,
+            consolidada: false,
+            recorrencia: TransacaoRecorrenciaModel(
+              id: 'rec-rig-2',
+              tipoRecorrencia: 'mês',
+              frequencia: 1,
+            ),
+            divisoes: const [],
+          ),
+          // Transferência de entrada de R$ 250 (contaPoupanca -> contaNu)
+          TransacaoModel(
+            id: 'rig-transf-in',
+            descricao: 'Resgate',
+            valor: 250.0,
+            tipo: 'transferencia',
+            dataCompetencia: DateTime(2026, 12, 14),
+            conta: contaPoupanca,
+            contaDestino: contaNu,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Transferência interna entre duas contas selecionadas (contaNu -> contaItau): neutra
+          TransacaoModel(
+            id: 'rig-transf-int',
+            descricao: 'Entre Selecionadas',
+            valor: 500.0,
+            tipo: 'transferencia',
+            dataCompetencia: DateTime(2026, 12, 15),
+            conta: contaNu,
+            contaDestino: contaItau,
+            consolidada: true,
+            divisoes: const [],
+          ),
+          // Pagamento de fatura saindo de contaNu (cartão não selecionado): -200
+          TransacaoModel(
+            id: 'rig-pag-fat',
+            descricao: 'Fatura Nubank',
+            valor: 200.0,
+            tipo: TipoTransacao.pagamentoFatura.value,
+            dataCompetencia: DateTime(2026, 12, 18),
+            conta: contaNu,
+            cartaoCredito: cardNu,
+            fatura: fatAberta,
+            consolidada: false,
+            divisoes: const [],
+          ),
+        ];
+
+        // Com incluirPrevistas = true e filtro {contaNu, contaItau}:
+        // Receitas = 3000 + 250 = 3250
+        // Despesas = 1000 (fixo) + 150 (transf fixa) + 100 (transf avulsa) + 200 (pag fatura variável) = 1450
+        // Resultado = 3250 - 1450 = 1800
+        final snapPrev = FinancasDashboardLogic.buildSnapshot(
+          allTransactions: txs,
+          contas: [contaNu, contaItau, contaPoupanca],
+          contatos: contatos,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          selectedContaIds: {contaNu.id, contaItau.id},
+          cartoes: [cardNu],
+          faturasById: {fatAberta.id: fatAberta},
+        );
+
+        expect(
+          snapPrev.budgetRigidity.totalReceitas,
+          closeTo(snapPrev.thermometer.receitaTotal, 0.01),
+        );
+        expect(
+          snapPrev.budgetRigidity.totalDespesas,
+          closeTo(snapPrev.thermometer.despesaTotal, 0.01),
+        );
+        expect(
+          snapPrev.budgetRigidity.margemLivreParaVariaveis -
+              snapPrev.budgetRigidity.valorVariavel,
+          closeTo(snapPrev.thermometer.resultadoProjetado, 0.01),
+        );
+        expect(snapPrev.budgetRigidity.valorFixo, closeTo(1150.0, 0.01));
+        expect(snapPrev.budgetRigidity.countFixo, 2);
+        expect(snapPrev.budgetRigidity.valorVariavel, closeTo(300.0, 0.01));
+        expect(snapPrev.budgetRigidity.countVariavel, 2);
+
+        // Com incluirPrevistas = false:
+        // Receitas = 3250; Despesas = 1000 + 100 = 1100; Resultado = 2150
+        final snapReal = FinancasDashboardLogic.buildSnapshot(
+          allTransactions: txs,
+          contas: [contaNu, contaItau, contaPoupanca],
+          contatos: contatos,
+          selectedMonth: DateTime(2026, 12),
+          activeUserId: activeUserId,
+          incluirPrevistas: false,
+          selectedContaIds: {contaNu.id, contaItau.id},
+          cartoes: [cardNu],
+          faturasById: {fatAberta.id: fatAberta},
+        );
+
+        expect(
+          snapReal.budgetRigidity.totalReceitas,
+          closeTo(snapReal.thermometer.receitaTotal, 0.01),
+        );
+        expect(
+          snapReal.budgetRigidity.totalDespesas,
+          closeTo(snapReal.thermometer.despesaTotal, 0.01),
+        );
+        expect(
+          snapReal.budgetRigidity.margemLivreParaVariaveis -
+              snapReal.budgetRigidity.valorVariavel,
+          closeTo(snapReal.thermometer.resultadoProjetado, 0.01),
+        );
+        expect(snapReal.budgetRigidity.valorFixo, closeTo(1000.0, 0.01));
+        expect(snapReal.budgetRigidity.valorVariavel, closeTo(100.0, 0.01));
       },
     );
   });

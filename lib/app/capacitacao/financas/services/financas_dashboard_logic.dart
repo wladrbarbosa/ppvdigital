@@ -580,115 +580,6 @@ abstract final class FinancasDashboardLogic {
     return faturasById[ref.id] ?? ref;
   }
 
-  static CartaoCreditoModel? _resolveCartao(
-    TransacaoModel t,
-    Map<String, CartaoCreditoModel> cartoesById,
-  ) {
-    final String? cardId =
-        (t.cartaoCredito != null && t.cartaoCredito!.id.isNotEmpty)
-        ? t.cartaoCredito!.id
-        : (t.fatura != null && t.fatura!.cartaoId.isNotEmpty
-              ? t.fatura!.cartaoId
-              : null);
-    if (cardId == null) return t.cartaoCredito;
-    return cartoesById[cardId] ?? t.cartaoCredito;
-  }
-
-  static bool _isCardSelectedOrLinkedToConta(
-    TransacaoModel t, {
-    required Set<String> selectedContaIds,
-    required Set<String> selectedCartaoIds,
-    required Map<String, CartaoCreditoModel> cartoesById,
-  }) {
-    final cartao = _resolveCartao(t, cartoesById);
-    final String? cardId = cartao?.id;
-    if (selectedCartaoIds.isNotEmpty) {
-      return cardId != null && selectedCartaoIds.contains(cardId);
-    }
-    if (selectedContaIds.isEmpty) {
-      return true;
-    }
-    final String? contaPagId = cartao?.contaPagamentoId;
-    return contaPagId != null && selectedContaIds.contains(contaPagId);
-  }
-
-  static double _bankCashImpact(
-    TransacaoModel t,
-    Set<String> targetContaIds,
-  ) {
-    if (t.isCartaoCredito || targetContaIds.isEmpty) return 0.0;
-    if (t.tipo == 'receita') {
-      return (t.conta != null && targetContaIds.contains(t.conta!.id))
-          ? t.valor
-          : 0.0;
-    }
-    if (t.tipo == 'despesa' || t.isPagamentoFatura) {
-      return (t.conta != null && targetContaIds.contains(t.conta!.id))
-          ? -t.valor
-          : 0.0;
-    }
-    if (t.tipo == 'transferencia') {
-      double delta = 0.0;
-      if (t.conta != null && targetContaIds.contains(t.conta!.id)) {
-        delta -= t.valor;
-      }
-      if (t.contaDestino != null &&
-          targetContaIds.contains(t.contaDestino!.id)) {
-        delta += t.valor;
-      }
-      return delta;
-    }
-    return 0.0;
-  }
-
-  static double Function(TransacaoModel t) _buildUnscheduledUnpaidFractionFn({
-    required List<TransacaoModel> allTransactions,
-    required Map<String, FaturaModel> faturasById,
-    required Map<String, double> scheduledPaymentsByFatura,
-  }) {
-    final Map<String, double> netCardTotalByFatura = {};
-    final Map<String, double> consolidatedPaymentsByFatura = {};
-
-    for (final t in allTransactions) {
-      final fid = t.fatura?.id;
-      if (fid == null || fid.isEmpty) continue;
-      if (t.isCartaoCredito) {
-        if (t.tipo == 'despesa') {
-          netCardTotalByFatura[fid] =
-              (netCardTotalByFatura[fid] ?? 0.0) + t.valor;
-        } else if (t.tipo == 'receita') {
-          netCardTotalByFatura[fid] =
-              (netCardTotalByFatura[fid] ?? 0.0) - t.valor;
-        }
-      } else if (t.isPagamentoFatura && t.consolidada) {
-        consolidatedPaymentsByFatura[fid] =
-            (consolidatedPaymentsByFatura[fid] ?? 0.0) + t.valor;
-      }
-    }
-
-    return (TransacaoModel t) {
-      final ref = t.fatura;
-      if (ref == null || ref.id.isEmpty) return 1.0;
-      final fid = ref.id;
-      final resolved = faturasById[fid] ?? ref;
-      if (resolved.statusEnum == StatusFatura.paga) return 0.0;
-
-      final double netTx = netCardTotalByFatura[fid] ?? 0.0;
-      final double effectiveTotal = resolved.valorTotal > 0
-          ? resolved.valorTotal
-          : netTx;
-      if (effectiveTotal <= 0) {
-        return netTx > 0 ? 1.0 : 0.0;
-      }
-      final double effectivePaid = resolved.valorPago > 0
-          ? resolved.valorPago
-          : (consolidatedPaymentsByFatura[fid] ?? 0.0);
-      final double scheduled = scheduledPaymentsByFatura[fid] ?? 0.0;
-      return ((effectiveTotal - effectivePaid - scheduled) / effectiveTotal)
-          .clamp(0.0, 1.0);
-    };
-  }
-
   static double _cardPaidFraction(
     TransacaoModel t,
     Map<String, FaturaModel> faturasById,
@@ -1069,167 +960,66 @@ abstract final class FinancasDashboardLogic {
     final DateTime firstDayOfMonth = DateTime(month.year, month.month);
     final int daysInMonth = DateTime(month.year, month.month + 1, 0).day;
 
-    final List<ContaModel> filteredContas = selectedContaIds.isEmpty
-        ? contas
-        : contas.where((c) => selectedContaIds.contains(c.id)).toList();
-
     final bool isCardOnlyFlow =
         !minhaCotaOnly &&
         selectedCartaoIds.isNotEmpty &&
         selectedContaIds.isEmpty;
-
-    final bool isShareOnlyFlow =
-        minhaCotaOnly || filteredContas.isEmpty || isCardOnlyFlow;
+    final bool isShareOnlyFlow = minhaCotaOnly || isCardOnlyFlow;
+    final bool effectiveAccumulate =
+        !isShareOnlyFlow && accumulatePreviousMonths;
 
     final Map<int, double> byDayDelta = {};
     final Map<int, bool> byDayHasTx = {};
     double saldoInicialMes = 0.0;
 
-    if (!isShareOnlyFlow) {
-      final Set<String> filteredContaIds = {
-        for (final c in filteredContas) c.id,
-      };
-      final Map<String, CartaoCreditoModel> cartoesById = {
-        for (final c in cartoes) c.id: c,
-      };
-      final double sumSaldoAtual = filteredContas.fold(
-        0.0,
-        (sum, c) => sum + c.saldoAtual,
-      );
-      double consolidadoDesdeInicioMes = 0.0;
-      double previstasIntermediarias = 0.0;
-      final bool isFutureMonth = firstDayOfMonth.isAfter(firstDayOfTodayMonth);
+    for (final t in allTransactions) {
+      final bool isBeforeMonth = t.dataCompetencia.isBefore(firstDayOfMonth);
+      final bool isInTargetMonth =
+          t.dataCompetencia.year == month.year &&
+          t.dataCompetencia.month == month.month;
 
-      final Map<String, double> scheduledPaymentsByFatura = {};
-      if (incluirPrevistas) {
-        for (final t in allTransactions) {
-          if (!t.isPagamentoFatura || t.consolidada) continue;
-          if (t.conta == null || !filteredContaIds.contains(t.conta!.id)) {
-            continue;
-          }
-          final fid = t.fatura?.id;
-          if (fid == null || fid.isEmpty) continue;
-          final DateTime txDay = _dayOnly(t.dataCompetencia);
-          final bool inTargetMonth =
-              t.dataCompetencia.year == month.year &&
-              t.dataCompetencia.month == month.month;
-          final bool inIntermediateWindow =
-              isFutureMonth &&
-              !txDay.isBefore(firstDayOfTodayMonth) &&
-              txDay.isBefore(firstDayOfMonth);
-          if (inTargetMonth || inIntermediateWindow) {
-            scheduledPaymentsByFatura[fid] =
-                (scheduledPaymentsByFatura[fid] ?? 0.0) + t.valor;
-          }
+      if (!isInTargetMonth && !(effectiveAccumulate && isBeforeMonth)) {
+        continue;
+      }
+
+      if (!_shouldIncludeInFluxo(
+        t,
+        minhaCotaOnly: minhaCotaOnly,
+        selectedContaIds: selectedContaIds,
+        selectedCartaoIds: selectedCartaoIds,
+      )) {
+        continue;
+      }
+
+      double scale = 1.0;
+      if (!incluirPrevistas) {
+        if (t.isCartaoCredito) {
+          scale = _cardPaidFraction(t, faturasById);
+          if (scale <= 0) continue;
+        } else if (!t.consolidada) {
+          continue;
         }
       }
 
-      final unscheduledUnpaidFraction = _buildUnscheduledUnpaidFractionFn(
-        allTransactions: allTransactions,
-        faturasById: faturasById,
-        scheduledPaymentsByFatura: scheduledPaymentsByFatura,
-      );
-
-      for (final t in allTransactions) {
-        final DateTime txDay = _dayOnly(t.dataCompetencia);
-        final bool inTargetMonth =
-            t.dataCompetencia.year == month.year &&
-            t.dataCompetencia.month == month.month;
-
-        if (!t.isCartaoCredito) {
-          final double cashImpact = _bankCashImpact(t, filteredContaIds);
-          if (cashImpact == 0.0) continue;
-
-          if (t.consolidada && !txDay.isBefore(firstDayOfMonth)) {
-            consolidadoDesdeInicioMes += cashImpact;
-          }
-          if (isFutureMonth &&
-              incluirPrevistas &&
-              !t.consolidada &&
-              !txDay.isBefore(firstDayOfTodayMonth) &&
-              txDay.isBefore(firstDayOfMonth)) {
-            previstasIntermediarias += cashImpact;
-          }
-          if (inTargetMonth && (incluirPrevistas || t.consolidada)) {
-            final int day = t.dataCompetencia.day;
-            byDayDelta[day] = (byDayDelta[day] ?? 0.0) + cashImpact;
-            byDayHasTx[day] = true;
-          }
-        } else if (incluirPrevistas) {
-          final bool inIntermediateWindow =
-              isFutureMonth &&
-              !txDay.isBefore(firstDayOfTodayMonth) &&
-              txDay.isBefore(firstDayOfMonth);
-          if (!inTargetMonth && !inIntermediateWindow) continue;
-
-          if (!_isCardSelectedOrLinkedToConta(
+      final double impact =
+          _impactoTransacao(
             t,
+            minhaCotaOnly: minhaCotaOnly,
+            activeUserId: activeUserId,
+            contatosById: contatosById,
             selectedContaIds: selectedContaIds,
             selectedCartaoIds: selectedCartaoIds,
-            cartoesById: cartoesById,
-          )) {
-            continue;
-          }
+          ) *
+          scale;
 
-          final double unpaidFrac = unscheduledUnpaidFraction(t);
-          if (unpaidFrac <= 0) continue;
-
-          final double signedVal = t.tipo == 'receita'
-              ? t.valor
-              : (t.tipo == 'despesa' ? -t.valor : 0.0);
-          if (signedVal == 0.0) continue;
-
-          final double cardImpact = signedVal * unpaidFrac;
-          if (inIntermediateWindow) {
-            previstasIntermediarias += cardImpact;
-          }
-          if (inTargetMonth) {
-            final int day = t.dataCompetencia.day;
-            byDayDelta[day] = (byDayDelta[day] ?? 0.0) + cardImpact;
-            byDayHasTx[day] = true;
-          }
-        }
-      }
-
-      saldoInicialMes = accumulatePreviousMonths
-          ? (sumSaldoAtual - consolidadoDesdeInicioMes + previstasIntermediarias)
-          : 0.0;
-    } else {
-      for (final t in allTransactions) {
-        if (t.dataCompetencia.year != month.year ||
-            t.dataCompetencia.month != month.month) {
-          continue;
-        }
-        if (!_shouldIncludeInFluxo(
-          t,
-          minhaCotaOnly: minhaCotaOnly,
-          selectedContaIds: selectedContaIds,
-          selectedCartaoIds: selectedCartaoIds,
-        )) {
-          continue;
-        }
-        double scale = 1.0;
-        if (!incluirPrevistas) {
-          if (t.isCartaoCredito) {
-            scale = _cardPaidFraction(t, faturasById);
-            if (scale <= 0) continue;
-          } else if (!t.consolidada) {
-            continue;
-          }
-        }
-        final double impact =
-            _impactoTransacao(
-              t,
-              minhaCotaOnly: minhaCotaOnly,
-              activeUserId: activeUserId,
-              contatosById: contatosById,
-              selectedContaIds: selectedContaIds,
-              selectedCartaoIds: selectedCartaoIds,
-            ) *
-            scale;
+      if (isBeforeMonth) {
+        saldoInicialMes += impact;
+      } else {
         final int day = t.dataCompetencia.day;
         byDayDelta[day] = (byDayDelta[day] ?? 0.0) + impact;
-        byDayHasTx[day] = true;
+        if (impact != 0.0) {
+          byDayHasTx[day] = true;
+        }
       }
     }
 
@@ -1283,7 +1073,7 @@ abstract final class FinancasDashboardLogic {
       todayDayIndex: todayDayIndex,
       isShareOnlyFlow: isShareOnlyFlow,
       isCardOnlyFlow: isCardOnlyFlow,
-      accumulatePreviousMonths: !isShareOnlyFlow && accumulatePreviousMonths,
+      accumulatePreviousMonths: effectiveAccumulate,
     );
   }
 
@@ -1505,6 +1295,33 @@ abstract final class FinancasDashboardLogic {
           case NaturezaGasto.variavel:
             valorVariavel += val;
             countVariavel++;
+        }
+      } else if ((t.isPagamentoFatura || t.tipo == 'transferencia') &&
+          !minhaCotaOnly &&
+          selectedContaIds.isNotEmpty) {
+        final double impacto = _impactoTransacao(
+          t,
+          minhaCotaOnly: minhaCotaOnly,
+          activeUserId: activeUserId,
+          contatosById: contatosById,
+          selectedContaIds: selectedContaIds,
+          selectedCartaoIds: selectedCartaoIds,
+        );
+        if (impacto > 0) {
+          totalReceitas += impacto;
+        } else if (impacto < 0) {
+          final double despVal = -impacto;
+          switch (classifyNatureza(t)) {
+            case NaturezaGasto.fixo:
+              valorFixo += despVal;
+              countFixo++;
+            case NaturezaGasto.parcelado:
+              valorParcelado += despVal;
+              countParcelado++;
+            case NaturezaGasto.variavel:
+              valorVariavel += despVal;
+              countVariavel++;
+          }
         }
       }
     }
